@@ -731,8 +731,11 @@ export const participantViewMethods = {
         }
 
         this.state.participants = items;
-        if (this.selectedMeeting?.id) {
-            this.state.meetingParticipantsById[this.selectedMeeting.id] = items.map((entry) => ({
+        // The LiveKit room belongs to the joined room, which is not necessarily
+        // the selected one; store its roster under the joined room.
+        const rosterMeetingId = String(this.state.session?.meeting?.id || this.selectedMeeting?.id || '').trim();
+        if (rosterMeetingId) {
+            this.state.meetingParticipantsById[rosterMeetingId] = items.map((entry) => ({
                 id: entry.identity,
                 name: entry.name,
                 isAgent: Boolean(this.getAgentForParticipant(entry)),

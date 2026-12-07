@@ -52,7 +52,23 @@ export const meetingActionMethods = {
             }
         }
 
-        this.state.selectedMeetingId = meeting?.id || this.state.selectedMeetingId;
+        // While the user is in a call, the selected room stays the joined room:
+        // the room view, roster and chat target follow the selection, so moving
+        // it to the new room would show and post to the wrong room.
+        const joinedMeetingId = this.state.session?.participantIdentity
+            ? String(this.state.session?.meeting?.id || '').trim()
+            : '';
+        const createdMeetingId = String(meeting?.id || '').trim();
+        if (joinedMeetingId && createdMeetingId && createdMeetingId !== joinedMeetingId) {
+            await this.loadMeetings();
+            this.renderAll();
+            if (result.roomType !== 'guest') {
+                this.setError(`Room "${result.roomTitle}" created. Select it to switch rooms.`);
+            }
+            return;
+        }
+
+        this.state.selectedMeetingId = createdMeetingId || this.state.selectedMeetingId;
         await this.loadMeetings();
         this.renderAll();
     },

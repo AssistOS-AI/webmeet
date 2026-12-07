@@ -457,3 +457,62 @@ test('C7: a failed roster fetch when switching rooms still joins the next room',
     assert.ok(log.includes('workspace-events:start'));
     assert.ok(log.indexOf('tool:webmeet_room_leave') < log.lastIndexOf('tool:webmeet_room_join'));
 });
+
+test('creating a room while joined keeps the joined room selected and the call running', async (t) => {
+    const { controller, log } = await joinedHarness(t);
+    assert.equal(controller.state.selectedMeetingId, ROOM_A);
+    await controller.createMeeting();
+    assert.ok(log.includes('tool:webmeet_room_create'));
+    assert.equal(controller.state.selectedMeetingId, ROOM_A);
+    assert.equal(controller.state.session?.meeting?.id, ROOM_A);
+    assert.equal(controller.state.session?.participantIdentity, PARTICIPANT_ID);
+    assert.ok(!log.includes('tool:webmeet_room_leave'));
+    assert.deepEqual(controller.state.chat, [{ id: 'chat-a', text: 'hello' }]);
+    assert.deepEqual(controller.errors, ['Room "Room b" created. Select it to switch rooms.']);
+});
+
+test('opening another room while joined asks first and leaves the call before selecting it', async (t) => {
+    const { controller, log } = await joinedHarness(t);
+    const prompts = [];
+    globalThis.window.confirm = (message) => { prompts.push(message); return true; };
+    await controller.selectMeeting({ dataset: { id: ROOM_B } });
+    assert.equal(prompts.length, 1);
+    assert.ok(log.includes('livekit:disconnect'));
+    assert.ok(log.indexOf('tool:webmeet_room_leave') >= 0);
+    assert.equal(controller.state.session?.participantIdentity || '', '');
+    assert.equal(controller.state.selectedMeetingId, ROOM_B);
+    assert.deepEqual(controller.state.chat, [{ id: 'chat-b', text: 'hello' }]);
+});
+
+test('declining to leave keeps the joined room selected and the call running', async (t) => {
+    const { controller, log } = await joinedHarness(t);
+    globalThis.window.confirm = () => false;
+    await controller.selectMeeting({ dataset: { id: ROOM_B } });
+    assert.ok(!log.includes('tool:webmeet_room_leave'));
+    assert.ok(!log.includes('livekit:disconnect'));
+    assert.equal(controller.state.selectedMeetingId, ROOM_A);
+    assert.equal(controller.state.session?.meeting?.id, ROOM_A);
+});
+
+test('an archived room reached through selectAndJoinMeeting while joined leaves inside the same transition', async (t) => {
+    const { controller, log } = await joinedHarness(t);
+    controller.state.meetings = controller.state.meetings.map((entry) => (
+        entry.id === ROOM_B ? { ...entry, status: 'archived', archivedAt: '2026-12-01T00:00:00.000Z' } : entry
+    ));
+    const prompts = [];
+    globalThis.window.confirm = (message) => { prompts.push(message); return true; };
+    // A transition queued behind its own caller would never settle.
+    const settled = (promise) => Promise.race([
+        promise.then(() => 'settled'),
+        new Promise((resolve) => setTimeout(() => resolve('stuck'), 3000))
+    ]);
+    assert.equal(await settled(controller.selectAndJoinMeeting({ dataset: { id: ROOM_B } })), 'settled');
+    assert.equal(prompts.length, 1);
+    assert.equal(log.filter((entry) => entry === 'tool:webmeet_room_leave').length, 1);
+    assert.ok(!log.includes('tool:webmeet_room_join'));
+    assert.equal(controller.state.selectedMeetingId, ROOM_B);
+    assert.equal(controller.state.session?.participantIdentity || '', '');
+    // The transition queue still runs later transitions.
+    assert.equal(await settled(controller.selectAndJoinMeeting({ dataset: { id: ROOM_A } })), 'settled');
+    assert.equal(controller.state.session?.meeting?.id, ROOM_A);
+});

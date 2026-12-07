@@ -1779,3 +1779,52 @@ test('applyRealtimeParticipantAvatar marks room avatar as projected state', () =
     assert.equal(context.state.participants[0].attributes.webmeetProfileAvatar, undefined);
     assert.equal(context.state.roomAvatarsByParticipantId['participant-local'].config.size, '72');
 });
+
+test('syncParticipantsFromRoom stores the connected roster under the joined room, not the selected one', () => {
+    const views = new Map();
+    const context = {
+        state: {
+            session: {
+                meeting: { id: 'meeting-joined' },
+                participantIdentity: 'participant-local',
+                participant: { displayName: 'Local User' }
+            },
+            selectedMeetingId: 'meeting-new',
+            participants: [],
+            agents: [],
+            meetingParticipantsById: {}
+        },
+        selectedMeeting: { id: 'meeting-new' },
+        getAgentForParticipant() { return null; },
+        upsertParticipantView(participant) {
+            const id = String(participant?.identity || '').trim();
+            views.set(id, { id, micOn: false });
+            return views.get(id);
+        },
+        applyParticipantViewState() {},
+        isParticipantMicOn() { return false; },
+        participantLayoutController: {
+            getParticipantIds() { return Array.from(views.keys()); },
+            getParticipantView(id) { return views.get(id); }
+        },
+        removeParticipantView(id) { views.delete(id); },
+        renderMeetingList() {},
+        renderParticipantLayout() {},
+        syncLocalMediaStateFromRoom() {},
+        renderFeedLists() {}
+    };
+    const room = {
+        localParticipant: { identity: 'participant-local', name: 'Local User', attributes: {} },
+        remoteParticipants: new Map([
+            ['participant-remote', { identity: 'participant-remote', name: 'Remote User', attributes: {} }]
+        ])
+    };
+
+    participantViewMethods.syncParticipantsFromRoom.call(context, room, null);
+
+    assert.deepEqual(
+        context.state.meetingParticipantsById['meeting-joined'].map((entry) => entry.id).sort(),
+        ['participant-local', 'participant-remote']
+    );
+    assert.equal(context.state.meetingParticipantsById['meeting-new'], undefined);
+});

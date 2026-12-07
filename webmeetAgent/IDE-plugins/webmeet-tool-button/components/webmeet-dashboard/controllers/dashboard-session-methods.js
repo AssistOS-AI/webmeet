@@ -356,8 +356,26 @@ export const dashboardSessionMethods = {
         );
     },
 
-    async selectMeeting(element) {
+    async selectMeeting(element, transition = null) {
         const nextMeetingId = String(element?.dataset?.id || '').trim();
+        const currentMeetingId = String(this.state.session?.meeting?.id || '').trim();
+        const leavingJoinedRoom = Boolean(
+            this.state.session?.participantIdentity && currentMeetingId && currentMeetingId !== nextMeetingId
+        );
+        if (leavingJoinedRoom) {
+            // Opening another room (an archived one) must not leave the call
+            // running behind it: the room view would show the call's roster and
+            // chat would post to the opened room.
+            if (!transition) return this.webMeetRoom.runTransition((context) => this.selectMeeting(element, context));
+            if (!transition.isCurrent()) return;
+            const currentTitle = this.getMeetingTitleById(currentMeetingId, 'current room');
+            const nextTitle = this.getMeetingTitleById(nextMeetingId, 'selected room');
+            if (!window.confirm(`Leave "${currentTitle}" and open "${nextTitle}"?`)) return;
+            this.setDisconnectingRoomTransition(currentTitle);
+            await this.unjoinCurrentSession({ preserveDisplayName: true, manageTransition: false, transition });
+            if (!transition.isCurrent()) return;
+            this.clearRoomTransitionMessage({ render: false });
+        }
         this.state.selectedMeetingId = nextMeetingId;
         try {
             await this.loadMeetingDetails({ expectedMeetingId: nextMeetingId });
@@ -376,7 +394,7 @@ export const dashboardSessionMethods = {
         const isArchived = String(nextMeeting?.status || '').trim().toLowerCase() === 'archived'
             || Boolean(String(nextMeeting?.archivedAt || '').trim());
         if (isArchived) {
-            await this.selectMeeting(element);
+            await this.selectMeeting(element, transition);
             return;
         }
         if (globalThis.__WEBMEET_GUEST_ENTRY__ && String(nextMeeting?.roomType || '').trim() === 'guest') {
