@@ -19,7 +19,7 @@ export async function deleteRoom(context, {
         throw new Error('Permanent room deletion is unavailable.');
     }
     const targetMeetingId = String(meetingId || '').trim();
-    await deleteRoomRecord(context, targetMeetingId, async (record) => {
+    const outcome = await deleteRoomRecord(context, targetMeetingId, async (record) => {
         if (!canViewMeetingRecord(record, authInfo)) {
             throw new Error('Room not found.');
         }
@@ -29,9 +29,12 @@ export async function deleteRoom(context, {
         }
         await closeLiveKitRoom(context, roomName, { strict: true });
     });
+    const keptWorkspaceDirectory = String(outcome?.keptWorkspaceDirectory || '').trim();
     return {
         ok: true,
         deleted: true,
-        roomId: targetMeetingId
+        roomId: targetMeetingId,
+        // The room's /WebMeet folder when it still holds shared files, which deletion keeps.
+        ...(keptWorkspaceDirectory ? { keptWorkspaceDirectory } : {})
     };
 }

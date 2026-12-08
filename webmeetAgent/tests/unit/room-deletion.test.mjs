@@ -198,7 +198,7 @@ test('administrator permanently deletes the complete WebMeet-owned room record s
     }
 });
 
-test('non-empty room workspace directory fails closed and rolls staged durable data back', async () => {
+test('a room whose workspace folder holds shared files is deleted and the folder is kept untouched', async () => {
     const fixture = await createFixture();
     try {
         const { context, store } = fixture;
@@ -207,48 +207,102 @@ test('non-empty room workspace directory fails closed and rolls staged durable d
             authInfo: ADMIN_AUTH
         });
         const workspaceDirectory = await roomWorkspaceDirectory(context, room.id);
+        const folderPath = `/${path.relative(context.workspaceRoot, workspaceDirectory).split(path.sep).join('/')}`;
         const explorerDocument = path.join(workspaceDirectory, 'important.md');
         await fs.writeFile(explorerDocument, '# Preserve me\n');
+        await fs.mkdir(path.join(workspaceDirectory, 'assets'), { recursive: true });
+        await fs.writeFile(path.join(workspaceDirectory, 'assets', 'shared.png'), 'png');
         await store.appendMeetingChat(context, {
             meetingId: room.id,
             authorId: 'local:admin',
             authorName: 'Administrator',
-            message: 'Must survive rollback',
+            message: 'Deleted with the room',
             authInfo: ADMIN_AUTH
         });
         const upload = await store.authorizeResourceUpload(context, {
             roomId: room.id,
-            filename: 'rollback.txt',
+            filename: 'room-resource.txt',
             mimeType: 'text/plain',
             size: 8,
             authInfo: ADMIN_AUTH
         });
         await fs.mkdir(path.dirname(upload.storagePath), { recursive: true });
-        await fs.writeFile(upload.storagePath, 'rollback');
+        await fs.writeFile(upload.storagePath, 'resource');
         await store.commitResourceUpload(context, {
             ...upload,
             authInfo: ADMIN_AUTH
         });
 
+        const deleted = await store.deleteMeeting({
+            ...context,
+            closeLiveKitRoom: async () => ({ ok: true })
+        }, {
+            meetingId: room.id,
+            confirmed: true,
+            authInfo: ADMIN_AUTH
+        });
+
+        assert.deepEqual(deleted, {
+            ok: true,
+            deleted: true,
+            roomId: room.id,
+            keptWorkspaceDirectory: folderPath
+        });
+        assert.equal(await pathExists(path.join(context.meetingsDir, `${room.id}.json`)), false);
+        assert.equal(await pathExists(path.join(context.eventsDir, room.id)), false);
+        assert.equal(await pathExists(path.join(context.resourcesDir, room.id)), false);
+        assert.equal(await fs.readFile(explorerDocument, 'utf8'), '# Preserve me\n');
+        assert.equal(await fs.readFile(path.join(workspaceDirectory, 'assets', 'shared.png'), 'utf8'), 'png');
+        assert.deepEqual((await fs.readdir(path.dirname(workspaceDirectory))).filter((name) => name.includes('webmeet-delete')), []);
+        assert.deepEqual(await fs.readdir(context.deletionsDir), []);
         await assert.rejects(
-            () => store.deleteMeeting({
+            () => store.getMeeting(context, room.id, ADMIN_AUTH),
+            /Meeting not found/
+        );
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test('a file written into the room folder during deletion keeps the folder in place', async () => {
+    const fixture = await createFixture();
+    try {
+        const { context, store } = fixture;
+        const room = await store.createMeeting(context, {
+            title: 'Late upload',
+            authInfo: ADMIN_AUTH
+        });
+        const workspaceDirectory = await roomWorkspaceDirectory(context, room.id);
+        const folderPath = `/${path.relative(context.workspaceRoot, workspaceDirectory).split(path.sep).join('/')}`;
+        const webMeetRoot = path.dirname(workspaceDirectory);
+        // Simulate a write that lands after the emptiness check and the staging rename.
+        const realRename = fs.rename;
+        let injected = false;
+        fs.rename = async (from, to) => {
+            await realRename(from, to);
+            if (!injected && path.dirname(String(to)) === webMeetRoot && path.basename(String(to)).includes('webmeet-delete')) {
+                injected = true;
+                await fs.writeFile(path.join(String(to), 'late.txt'), 'late');
+            }
+        };
+        let deleted;
+        try {
+            deleted = await store.deleteMeeting({
                 ...context,
                 closeLiveKitRoom: async () => ({ ok: true })
             }, {
                 meetingId: room.id,
                 confirmed: true,
                 authInfo: ADMIN_AUTH
-            }),
-            /not empty; Explorer-owned content was preserved/
-        );
-
-        assert.equal(await pathExists(path.join(context.meetingsDir, `${room.id}.json`)), true);
-        assert.equal(await pathExists(path.join(context.eventsDir, room.id)), true);
-        assert.equal(await pathExists(path.join(context.resourcesDir, room.id)), true);
-        assert.equal(await fs.readFile(explorerDocument, 'utf8'), '# Preserve me\n');
-        assert.equal((await store.listMeetingChat(context, room.id, ADMIN_AUTH)).length, 1);
-        assert.equal((await store.listRoomResources(context, room.id, ADMIN_AUTH)).resources.length, 1);
-        assert.deepEqual(await fs.readdir(context.deletionsDir), []);
+            });
+        } finally {
+            fs.rename = realRename;
+        }
+        assert.equal(injected, true);
+        assert.equal(deleted.keptWorkspaceDirectory, folderPath);
+        assert.equal(await fs.readFile(path.join(workspaceDirectory, 'late.txt'), 'utf8'), 'late');
+        assert.deepEqual((await fs.readdir(webMeetRoot)).filter((name) => name.includes('webmeet-delete')), []);
+        assert.equal(await pathExists(path.join(context.meetingsDir, `${room.id}.json`)), false);
     } finally {
         await fixture.cleanup();
     }
@@ -273,6 +327,26 @@ test('room workspace cleanup rejects a different room directory and preserves bo
         await mutateRoom(context, targetRoom.id, (_record, payload) => {
             payload.scripta.folderPath = unrelatedPayload.scripta.folderPath;
         });
+        await store.appendMeetingChat(context, {
+            meetingId: targetRoom.id,
+            authorId: 'local:admin',
+            authorName: 'Administrator',
+            message: 'Must survive rollback',
+            authInfo: ADMIN_AUTH
+        });
+        const upload = await store.authorizeResourceUpload(context, {
+            roomId: targetRoom.id,
+            filename: 'rollback.txt',
+            mimeType: 'text/plain',
+            size: 8,
+            authInfo: ADMIN_AUTH
+        });
+        await fs.mkdir(path.dirname(upload.storagePath), { recursive: true });
+        await fs.writeFile(upload.storagePath, 'rollback');
+        await store.commitResourceUpload(context, {
+            ...upload,
+            authInfo: ADMIN_AUTH
+        });
 
         await assert.rejects(
             () => store.deleteMeeting({
@@ -288,6 +362,11 @@ test('room workspace cleanup rejects a different room directory and preserves bo
 
         assert.equal(await pathExists(path.join(context.meetingsDir, `${targetRoom.id}.json`)), true);
         assert.equal(await pathExists(path.join(context.meetingsDir, `${unrelatedRoom.id}.json`)), true);
+        // The staged durable data (events, resources, chat) is rolled back with the record.
+        assert.equal(await pathExists(path.join(context.eventsDir, targetRoom.id)), true);
+        assert.equal(await pathExists(path.join(context.resourcesDir, targetRoom.id)), true);
+        assert.equal((await store.listMeetingChat(context, targetRoom.id, ADMIN_AUTH)).length, 1);
+        assert.equal((await store.listRoomResources(context, targetRoom.id, ADMIN_AUTH)).resources.length, 1);
         assert.equal(await pathExists(targetWorkspaceDir), true);
         assert.equal(await pathExists(unrelatedWorkspaceDir), true);
         assert.deepEqual(await fs.readdir(context.deletionsDir), []);

@@ -324,3 +324,101 @@ test('superseded, foreign-workspace and disposed loads never write room state', 
     assert.equal(await guest, null);
     assert.equal(controller.state.meetings.length, 2);
 });
+
+test('deletion that kept the room folder tells the administrator where the shared files are', async () => {
+    const room = { id: 'room_44444444-4444-4444-8444-444444444444', title: 'Files room', status: 'active' };
+    const statuses = [];
+    const dashboard = {
+        state: { meetings: [room], selectedMeetingId: room.id, session: null },
+        clearMeetingGetCache() {},
+        async loadMeetings() {
+            this.state.meetings = [];
+            return [];
+        },
+        renderAll() {},
+        setError(message) {
+            statuses.push(message);
+        }
+    };
+    const handled = await applyPermanentRoomDeletion(dashboard, room, {
+        roomId: room.id,
+        delete: true,
+        confirmed: true
+    }, async () => ({ ok: true, deleted: true, roomId: room.id, keptWorkspaceDirectory: '/WebMeet/files-room-44444444' }));
+    assert.equal(handled, true);
+    assert.deepEqual(statuses, ['Room deleted permanently. Its shared files were kept in /WebMeet/files-room-44444444.']);
+});
+
+test('a failed deletion from room settings is reported in the dashboard instead of rejecting', async () => {
+    const { meetingActionMethods } = await import('../../IDE-plugins/webmeet-tool-button/components/webmeet-dashboard/controllers/meeting-action-methods.js');
+    const room = { id: 'room_55555555-5555-4555-8555-555555555555', title: 'Refused room', status: 'active' };
+    const statuses = [];
+    const dashboard = {
+        ...meetingActionMethods,
+        state: { meetings: [room], selectedMeetingId: room.id, session: null },
+        getMeetingFromActionTarget: () => room,
+        canManageRooms: () => true,
+        loadRoboTeamSettings: async () => ({}),
+        buildRoomLink: () => 'https://explorer.test/webmeetAgent/roomLoader.html',
+        setError(message) {
+            statuses.push(message);
+        }
+    };
+    const previousAssistOS = globalThis.assistOS;
+    globalThis.assistOS = {
+        UI: {
+            // A confirmation for another room makes the deletion step throw.
+            showModal: async () => ({ roomId: 'room_66666666-6666-4666-8666-666666666666', delete: true, confirmed: true })
+        }
+    };
+    try {
+        await assert.doesNotReject(() => dashboard.openRoomSettings({}));
+    } finally {
+        if (previousAssistOS === undefined) delete globalThis.assistOS;
+        else globalThis.assistOS = previousAssistOS;
+    }
+    assert.deepEqual(statuses, ['Delete room failed: Delete room confirmation does not match the selected room.']);
+});
+
+test('an error after the server deleted the room says the room was deleted', async () => {
+    const { meetingActionMethods } = await import('../../IDE-plugins/webmeet-tool-button/components/webmeet-dashboard/controllers/meeting-action-methods.js');
+    const room = { id: 'room_77777777-7777-4777-8777-777777777777', title: 'Deleted room', status: 'active' };
+    const statuses = [];
+    const dashboard = {
+        ...meetingActionMethods,
+        state: { meetings: [room], selectedMeetingId: room.id, session: null },
+        getMeetingFromActionTarget: () => room,
+        canManageRooms: () => true,
+        loadRoboTeamSettings: async () => ({}),
+        buildRoomLink: () => 'https://explorer.test/webmeetAgent/roomLoader.html',
+        clearMeetingGetCache() {},
+        // The list still shows the room after the server deleted it.
+        async loadMeetings() {
+            return [room];
+        },
+        renderAll() {},
+        setError(message) {
+            statuses.push(message);
+        }
+    };
+    const { applyPermanentRoomDeletion: apply } = await import('../../IDE-plugins/webmeet-tool-button/components/webmeet-dashboard/controllers/permanent-room-deletion.js');
+    await assert.rejects(
+        () => apply(dashboard, room, { roomId: room.id, delete: true, confirmed: true }, async () => ({ ok: true, deleted: true, roomId: room.id })),
+        (error) => error.roomDeleted === true
+    );
+    const previousAssistOS = globalThis.assistOS;
+    const previousWindow = globalThis.window;
+    globalThis.assistOS = { UI: { showModal: async () => ({ roomId: room.id, delete: true, confirmed: true }) } };
+    try {
+        // openRoomSettings uses the real WebMeet tool runner; stub the host client it reaches.
+        globalThis.window = { webSkel: { appServices: { getClient: () => ({ callTool: async () => ({ ok: true, deleted: true, roomId: room.id }) }) } } };
+        await dashboard.openRoomSettings({});
+    } finally {
+        if (previousAssistOS === undefined) delete globalThis.assistOS;
+        else globalThis.assistOS = previousAssistOS;
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
+    }
+    assert.equal(statuses.length, 1);
+    assert.deepEqual(statuses, ['Room deleted, but Deleted room is still present in the refreshed room list.']);
+});

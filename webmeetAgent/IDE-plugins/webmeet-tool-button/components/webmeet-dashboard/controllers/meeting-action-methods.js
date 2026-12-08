@@ -125,7 +125,14 @@ export const meetingActionMethods = {
         }, true);
         if (!result) return;
 
-        if (await applyPermanentRoomDeletion(this, meeting, result, runTool)) {
+        try {
+            if (await applyPermanentRoomDeletion(this, meeting, result, runTool)) {
+                return;
+            }
+        } catch (error) {
+            // A refused or failed deletion is reported in the dashboard, never left as an unhandled rejection.
+            const message = error?.message || error;
+            this.setError(error?.roomDeleted === true ? `Room deleted, but ${message}` : `Delete room failed: ${message}`);
             return;
         }
 

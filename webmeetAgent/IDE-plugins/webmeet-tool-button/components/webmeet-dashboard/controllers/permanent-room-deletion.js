@@ -28,6 +28,16 @@ export async function applyPermanentRoomDeletion(controller, meeting, result, ru
         throw new Error('Delete room did not return a matching deletion result.');
     }
 
+    try {
+        return await confirmRoomAbsence(controller, roomId, deletion);
+    } catch (error) {
+        // The server already deleted the room; only the list refresh after it failed.
+        if (error && typeof error === 'object') error.roomDeleted = true;
+        throw error;
+    }
+}
+
+async function confirmRoomAbsence(controller, roomId, deletion) {
     controller.clearMeetingGetCache?.(roomId);
     // loadMeetings returns null (without writing state) when a newer load, a
     // workspace switch or disposal superseded it, so state.meetings may still be
@@ -46,6 +56,9 @@ export async function applyPermanentRoomDeletion(controller, meeting, result, ru
         throw new Error('Deleted room is still present in the refreshed room list.');
     }
     controller.renderAll();
-    controller.setError('Room deleted permanently.');
+    const keptFolder = String(deletion?.keptWorkspaceDirectory || '').trim();
+    controller.setError(keptFolder
+        ? `Room deleted permanently. Its shared files were kept in ${keptFolder}.`
+        : 'Room deleted permanently.');
     return true;
 }

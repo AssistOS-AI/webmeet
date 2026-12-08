@@ -358,8 +358,10 @@ async function stageEmptyRoomWorkspaceDirectory(context, record, payload, transa
     if (realWebMeetRoot !== path.join(realWorkspaceDirectory, 'WebMeet')) {
         throw new Error('Room workspace directory identity is invalid.');
     }
+    const folderPath = String(payload?.scripta?.folderPath || '').trim();
     if ((await fs.readdir(sourcePath)).length > 0) {
-        throw new Error('Room workspace directory is not empty; Explorer-owned content was preserved.');
+        // Explorer owns the files people shared in the room; deleting the room leaves them in place.
+        return { kept: true, sourcePath, folderPath };
     }
 
     const stagePath = path.join(
@@ -372,7 +374,20 @@ async function stageEmptyRoomWorkspaceDirectory(context, record, payload, transa
         if (error?.code === 'ENOENT') return null;
         throw error;
     }
-    return { sourcePath, stagePath };
+    return { sourcePath, stagePath, folderPath };
+}
+
+// Removes the staged empty room folder. A file written into it after the emptiness check
+// makes rmdir fail; the folder then goes back to its place and is kept like a non-empty one.
+async function purgeStagedRoomWorkspaceDirectory(stagedDirectory) {
+    try {
+        await fs.rmdir(stagedDirectory.stagePath);
+        return '';
+    } catch (error) {
+        if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') throw error;
+    }
+    await fs.rename(stagedDirectory.stagePath, stagedDirectory.sourcePath);
+    return stagedDirectory.folderPath;
 }
 
 async function rollbackRoomWorkspaceDirectory(stagedDirectory) {
@@ -477,6 +492,7 @@ export async function deleteRoomRecord(context, roomId, beforeDelete = null) {
         const stagingDir = path.join(context.deletionsDir, `${key}-${transactionId}`);
         const moved = [];
         let stagedWorkspaceDirectory = null;
+        let keptWorkspaceDirectory = '';
         await fs.mkdir(stagingDir, { recursive: true });
         try {
             await moveToDeletionStage(
@@ -508,8 +524,12 @@ export async function deleteRoomRecord(context, roomId, beforeDelete = null) {
                 payload,
                 transactionId
             );
-            if (stagedWorkspaceDirectory) {
-                await fs.rmdir(stagedWorkspaceDirectory.stagePath);
+            if (stagedWorkspaceDirectory?.kept) {
+                keptWorkspaceDirectory = stagedWorkspaceDirectory.folderPath;
+                stagedWorkspaceDirectory = null;
+            } else if (stagedWorkspaceDirectory) {
+                keptWorkspaceDirectory = await purgeStagedRoomWorkspaceDirectory(stagedWorkspaceDirectory);
+                stagedWorkspaceDirectory = null;
             }
         } catch (error) {
             const rollbackErrors = [
@@ -527,7 +547,7 @@ export async function deleteRoomRecord(context, roomId, beforeDelete = null) {
         }
 
         await fs.rm(stagingDir, { recursive: true, force: true });
-        return { record, payload };
+        return { record, payload, keptWorkspaceDirectory };
     });
 }
 
