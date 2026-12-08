@@ -396,7 +396,7 @@
     {
       "name": "webmeet_room_events_list",
       "title": "WebMeet List Room Events",
-      "description": "List room events after an optional event id.",
+      "description": "List room events after an optional event id. A room id returns { events, nextCursor, cursorFound }.",
       "command": "tools/webmeet_tool.sh",
       "cwd": "workspace",
       "worker": "webmeet",
@@ -505,7 +505,7 @@
     {
       "name": "webmeet_chat_list",
       "title": "WebMeet List Chat",
-      "description": "List room chat messages.",
+      "description": "List room chat messages as the verified caller sees them.",
       "command": "tools/webmeet_tool.sh",
       "cwd": "workspace",
       "worker": "webmeet",
@@ -523,7 +523,8 @@
       "inputSchema": {
         "roomId": { "type": "string", "optional": false },
         "message": { "type": "string", "optional": false },
-        "resourceIds": { "type": "array", "optional": true }
+        "resourceIds": { "type": "array", "optional": true },
+        "replyToId": { "type": "string", "optional": true }
       },
       "env": { "TOOL_NAME": "webmeet_chat_send" }
     },
@@ -536,9 +537,116 @@
       "inputSchema": {
         "roomId": { "type": "string", "optional": false },
         "participantId": { "type": "string", "optional": false },
-        "message": { "type": "string", "optional": false }
+        "message": { "type": "string", "optional": false },
+        "replyToId": { "type": "string", "optional": true }
       },
       "env": { "TOOL_NAME": "webmeet_chat_send_guest" }
+    },
+    {
+      "name": "webmeet_chat_edit",
+      "title": "WebMeet Edit Chat",
+      "description": "Edit the text of your own chat message. The author is the verified caller.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false },
+        "message": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_edit" }
+    },
+    {
+      "name": "webmeet_chat_delete",
+      "title": "WebMeet Delete Chat",
+      "description": "Delete your own chat message, or any message as a verified administrator. The message becomes a tombstone.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_delete" }
+    },
+    {
+      "name": "webmeet_chat_react",
+      "title": "WebMeet React To Chat",
+      "description": "Add or remove your emoji reaction on a chat message. The reactor is the verified caller.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false },
+        "emoji": { "type": "string", "optional": false },
+        "action": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_react" }
+    },
+    {
+      "name": "webmeet_chat_pin",
+      "title": "WebMeet Pin Chat",
+      "description": "Pin or unpin a chat message as a verified administrator. Re-applying the current state is a no-op.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false },
+        "pinned": { "type": "boolean", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_pin" }
+    },
+    {
+      "name": "webmeet_chat_list_guest",
+      "title": "WebMeet List Guest Chat",
+      "description": "Read the room chat as a verified guest participant, without writing the room.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "participantId": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_list_guest" }
+    },
+    {
+      "name": "webmeet_chat_edit_guest",
+      "title": "WebMeet Edit Guest Chat",
+      "description": "Edit your own chat message as a verified guest participant.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "participantId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false },
+        "message": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_edit_guest" }
+    },
+    {
+      "name": "webmeet_chat_delete_guest",
+      "title": "WebMeet Delete Guest Chat",
+      "description": "Delete your own chat message as a verified guest participant.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "participantId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_delete_guest" }
+    },
+    {
+      "name": "webmeet_chat_react_guest",
+      "title": "WebMeet React To Guest Chat",
+      "description": "Add or remove your emoji reaction as a verified guest participant.",
+      "command": "tools/webmeet_tool.sh",
+      "cwd": "workspace",
+      "inputSchema": {
+        "roomId": { "type": "string", "optional": false },
+        "participantId": { "type": "string", "optional": false },
+        "messageId": { "type": "string", "optional": false },
+        "emoji": { "type": "string", "optional": false },
+        "action": { "type": "string", "optional": false }
+      },
+      "env": { "TOOL_NAME": "webmeet_chat_react_guest" }
     },
     {
       "name": "webmeet_attachment_publish",
@@ -566,7 +674,8 @@
             "x": { "type": "number", "optional": false },
             "y": { "type": "number", "optional": false }
           }
-        }
+        },
+        "caption": { "type": "string", "optional": true }
       },
       "env": { "TOOL_NAME": "webmeet_attachment_publish" }
     },

@@ -24,6 +24,8 @@ export const WEBMEET_EVENT_TYPES = Object.freeze({
     PROFILE_AVATAR_UPDATED: 'profile.avatar.updated',
     CHAT_MESSAGE_CREATED: 'chat.message.created',
     CHAT_MESSAGE_UPDATED: 'chat.message.updated',
+    CHAT_MESSAGE_CHANGED: 'chat.message.changed',
+    CHAT_TYPING: 'chat.typing',
     CHAT_REALTIME: 'chat',
     AGENT_DISPATCHED: 'agent.dispatched',
     AGENT_DETACHED: 'agent.detached',
@@ -38,6 +40,8 @@ export const WEBMEET_EVENT_TYPES = Object.freeze({
     BLACKBOARD_VISIBILITY_CHANGED: 'blackboard.visibility_changed',
     BLACKBOARD_COMMAND_STATUS: 'blackboard.command_status'
 });
+
+export const CHAT_MESSAGE_CHANGE_KINDS = Object.freeze(['edit', 'delete', 'react', 'pin']);
 
 const EVENT_DEFINITIONS = Object.freeze({
     [WEBMEET_EVENT_TYPES.WORKSPACE_ROOMS_INVALIDATED]: {
@@ -99,6 +103,16 @@ const EVENT_DEFINITIONS = Object.freeze({
         persistent: true,
         workspacePersistent: false,
         required: ['meetingId', 'chatMessageId']
+    },
+    [WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED]: {
+        persistent: false,
+        workspacePersistent: false,
+        required: ['meetingId', 'chatMessageId', 'change']
+    },
+    [WEBMEET_EVENT_TYPES.CHAT_TYPING]: {
+        persistent: false,
+        workspacePersistent: false,
+        required: ['meetingId', 'participantId']
     },
     [WEBMEET_EVENT_TYPES.CHAT_REALTIME]: {
         persistent: false,
@@ -218,6 +232,15 @@ export function assertWebMeetEventPayload(type, payload = {}) {
         if (payload[field] === undefined || payload[field] === null || String(payload[field]).trim() === '') {
             throw new Error(`Missing WebMeet event payload field "${field}" for ${eventType}.`);
         }
+    }
+    if (eventType === WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED
+        && !CHAT_MESSAGE_CHANGE_KINDS.includes(String(payload.change || ''))) {
+        throw new Error('Invalid chat message change kind.');
+    }
+    if (eventType === WEBMEET_EVENT_TYPES.CHAT_MESSAGE_UPDATED
+        && payload.change !== undefined
+        && !CHAT_MESSAGE_CHANGE_KINDS.includes(String(payload.change || ''))) {
+        throw new Error('Invalid chat message change kind.');
     }
     if (eventType === WEBMEET_EVENT_TYPES.BLACKBOARD_COMMAND_STATUS) {
         if (!['started', 'success', 'error'].includes(String(payload.state || ''))) {

@@ -25,6 +25,13 @@ import {
 } from '../roboTeam/service.mjs';
 import { resetMeetingNotesForRemovedDocument } from '../meetingNotes/service.mjs';
 import { scriptaOwnerHash } from '../scripta/identity.mjs';
+import { resolveVerifiedGuestParticipantOwner } from '../services/roomParticipants.mjs';
+import {
+    createChatViewer,
+    normalizeAttachmentCaption,
+    projectChatMessage,
+    resolveAuthenticatedChatOwner
+} from '../services/roomChatProjector.mjs';
 import { scriptaExplorer } from '../scripta/explorer-crdt-client.mjs';
 import {
     deactivateScriptaDocumentOnBoard,
@@ -81,8 +88,10 @@ export async function publishRoomAttachment(context, {
     participantId = '',
     blobRef = null,
     position = null,
+    caption = '',
     authInfo = null
 } = {}) {
+    const attachmentCaption = normalizeAttachmentCaption(caption);
     const targetRoomId = String(roomId || '').trim();
     const targetBoardId = assertBoardId(boardId);
     const roomRecord = await loadRoomRecord(context, targetRoomId);
@@ -148,7 +157,7 @@ export async function publishRoomAttachment(context, {
         const chatMessage = {
             id: newEventId('chat'), meetingId: targetRoomId,
             authorId: effectiveParticipantId, authorName,
-            message: asset.filename, kind: 'user', createdAt: new Date().toISOString(),
+            message: attachmentCaption || asset.filename, kind: 'user', createdAt: new Date().toISOString(),
             metadata: {
                 attachments: [{ ...asset }],
                 blackboardWidgetId: widgetId,
@@ -156,6 +165,13 @@ export async function publishRoomAttachment(context, {
                 boardTitle: String(blackboard.metadata?.title || '')
             }
         };
+        // The owner comes from the verified caller: the user id for a signed-in
+        // user, the verified guest session for a guest. Without either, the
+        // message has no owner and only an administrator can delete it.
+        const authenticatedCaller = isAuthenticatedUserCaller(authInfo);
+        const guestOwner = authenticatedCaller ? null : resolveGuestAttachmentOwner(authInfo, targetRoomId);
+        const chatOwner = authenticatedCaller ? resolveAuthenticatedChatOwner(authInfo) : guestOwner;
+        if (chatOwner) chatMessage.owner = { kind: chatOwner.kind, id: chatOwner.id };
         payload.chatMessages = Array.isArray(payload.chatMessages) ? payload.chatMessages : [];
         payload.chatMessages.push(chatMessage);
         stageEvent('meeting', WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CREATED, { meetingId: targetRoomId, chatMessageId: chatMessage.id });
@@ -165,7 +181,10 @@ export async function publishRoomAttachment(context, {
             targetType: 'widget', targetRef: widgetId, objectKind: 'blackboard'
         });
         result = {
-            ok: true, asset, message: chatMessage,
+            ok: true, asset,
+            message: projectChatMessage(chatMessage, createChatViewer({
+                authInfo: authenticatedCaller ? authInfo : null, payload, guestOwner, name: authorName
+            }), targetRoomId),
             widget: widget.serialize(buildViewerContext(authInfo, effectiveParticipantId)),
             blackboard: Blackboard.from(serializedBlackboard).serialize(buildViewerContext(authInfo, effectiveParticipantId)),
             workspace: workspace.serialize(buildViewerContext(authInfo, effectiveParticipantId)),
@@ -252,6 +271,14 @@ function isAuthenticatedUserCaller(authInfo) {
     return Boolean(normalizeAuthInfo(authInfo).id)
         && !isGuestAuthInfo(authInfo)
         && String(authInfo?.invocation?.actor?.kind || '').trim().toLowerCase() !== 'guest';
+}
+
+function resolveGuestAttachmentOwner(authInfo, roomId) {
+    try {
+        return resolveVerifiedGuestParticipantOwner(authInfo, roomId);
+    } catch {
+        return null;
+    }
 }
 
 function assertCanMutateBlackboard(record, authInfo) {

@@ -33,6 +33,10 @@ import {
     mutateRoom
 } from '../store/roomRecords.mjs';
 import {
+    createChatViewer,
+    projectChatMessages
+} from './roomChatProjector.mjs';
+import {
     WEBMEET_EVENT_TYPES
 } from '../../IDE-plugins/webmeet-tool-button/components/webmeet-dashboard/services/webmeet-events.js';
 import {
@@ -81,7 +85,7 @@ function resolveAuthenticatedParticipantOwner(authInfo = null) {
     };
 }
 
-function resolveVerifiedGuestParticipantOwner(authInfo = null, meetingId = '') {
+export function resolveVerifiedGuestParticipantOwner(authInfo = null, meetingId = '') {
     const targetMeetingId = String(meetingId || '').trim();
     if (!targetMeetingId || !hasWebmeetRoomScope(authInfo, targetMeetingId)) {
         throw new Error('Public room join scope does not match this room.');
@@ -125,7 +129,7 @@ export async function withVerifiedGuestParticipantOwner(context, authInfo, meeti
     }), callback);
 }
 
-function getVerifiedGuestParticipantOwner(context, meetingId) {
+export function getVerifiedGuestParticipantOwner(context, meetingId) {
     const binding = verifiedGuestParticipantOwnerScope.getStore();
     if (
         !binding
@@ -726,7 +730,12 @@ export async function getGuestRoomDetails(context, { meetingId, participantId },
     const record = await loadRoomRecord(context, meetingId);
     assertGuestRoomAccess(record);
     const payload = decryptRoomPayload(context, record);
-    assertVerifiedGuestParticipantIdentity(context, meetingId, payload, participantId);
+    const guestParticipant = assertVerifiedGuestParticipantIdentity(context, meetingId, payload, participantId);
+    const viewer = createChatViewer({
+        payload,
+        guestOwner: getVerifiedGuestParticipantOwner(context, meetingId),
+        name: guestParticipant.displayName
+    });
     let participants;
     try {
         participants = await getRealtimeRoomParticipants(context, record, payload, {
@@ -739,7 +748,7 @@ export async function getGuestRoomDetails(context, { meetingId, participantId },
         meeting: buildRoomView(record),
         participants: appendRoboTeamParticipant(payload, participants, meetingId)
             .map(projectGuestRoomParticipant),
-        chat: payload.chatMessages,
+        chat: projectChatMessages(payload.chatMessages, viewer, meetingId),
     };
 }
 

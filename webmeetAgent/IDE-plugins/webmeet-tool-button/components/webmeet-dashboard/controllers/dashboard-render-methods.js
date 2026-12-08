@@ -5,6 +5,14 @@ import {
     WEBMEET_ROOMS_CATEGORY_NAME
 } from '../services/dashboard-utils.js';
 import { appendChatText } from '../services/chat-message-text.js';
+import { computeChatLayout } from '../services/chat/chat-feed-layout.js';
+import { attachMessageActions } from './chat-message-actions.js';
+import { cloneDashboardTemplate, appendChatAttachments } from './chat-attachment-view.js';
+import { applyRecordExtras, decorateEntryExtras, entryActionContext, finishChatFeed, prepareChatFeed } from './chat-feed-extras.js';
+import { isLocalEntry } from '../services/chat/chat-pins.js';
+import { decorateMessage, highlightMessage } from './chat-message-view.js';
+import { indexMessagesById, isTombstone, resolveReplyPreview } from '../services/chat/chat-reply.js';
+import { applyEntryLayout, getJumpAnchor, isNearBottom, setJumpToLatestVisible } from './chat-feed-dom.js';
 import {
     renderWebMeetAvatarPreview,
     WEBMEET_AVATAR_PRESETS
@@ -26,84 +34,54 @@ function formatAvatarOptionLabel(value = '') {
     return formatSharedAvatarOptionLabel(value);
 }
 
-function formatFileSize(value) {
-    const bytes = Math.max(0, Number(value || 0));
-    if (bytes < 1024) return `${bytes} B`;
-    const megabytes = bytes / (1024 * 1024);
-    if (megabytes >= 1) return `${megabytes >= 10 ? megabytes.toFixed(0) : megabytes.toFixed(1)} MB`;
-    return `${(bytes / 1024).toFixed(bytes >= 10 * 1024 ? 0 : 1)} KB`;
-}
-
-function attachmentRoute(attachment = {}) {
-    const workspaceUrl = String(attachment.workspaceUrl || '').trim();
-    return workspaceUrl
-        ? `/workspace-files/${workspaceUrl.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`
-        : '';
-}
-
-function cloneDashboardTemplate(owner, name, selector) {
-    return owner.element?.querySelector?.(`template[data-template="${name}"]`)
-        ?.content?.cloneNode(true)?.querySelector?.(selector) || null;
-}
-
-function appendChatAttachments(owner, container, entry) {
-    const attachments = Array.isArray(entry?.metadata?.attachments) ? entry.metadata.attachments : [];
-    const widgetId = String(entry?.metadata?.blackboardWidgetId || '');
-    const boardId = String(entry?.metadata?.boardId || '');
-    for (const attachment of attachments) {
-        const route = attachmentRoute(attachment);
-        if (!route) continue;
-        if (attachment?.kind === 'image') {
-            const button = cloneDashboardTemplate(owner, 'chat-image-attachment', '.webmeet-chat-attachment-button');
-            if (!button) continue;
-            button.dataset.chatBlackboardWidget = widgetId;
-            button.dataset.chatBlackboardBoard = boardId;
-            button.setAttribute('aria-label', `Open ${String(attachment.filename || 'image')} on Blackboard`);
-            const image = button.querySelector('[data-role="attachment-image"]');
-            image.src = route;
-            image.alt = String(attachment.filename || 'Image');
-            container.append(button);
-            continue;
-        }
-        const card = cloneDashboardTemplate(owner, 'chat-file-attachment', '.webmeet-chat-file-attachment');
-        if (!card) continue;
-        const open = card.querySelector('[data-local-action="openChatAttachment"]');
-        open.dataset.chatBlackboardWidget = widgetId;
-        open.dataset.chatBlackboardBoard = boardId;
-        open.setAttribute('aria-label', `Open ${String(attachment.filename || 'file')} on Blackboard`);
-        card.querySelector('[data-role="attachment-extension"]').textContent = String(attachment.extension || 'FILE').toUpperCase();
-        card.querySelector('[data-role="attachment-name"]').textContent = String(attachment.filename || 'File');
-        card.querySelector('[data-role="attachment-meta"]').textContent = [
-            String(attachment.mimeType || 'application/octet-stream'),
-            formatFileSize(attachment.size)
-        ].join(' · ');
-        const download = card.querySelector('[data-local-action="downloadChatAttachment"]');
-        download.dataset.attachmentUrl = route;
-        download.dataset.attachmentName = String(attachment.filename || 'file');
-        download.setAttribute('aria-label', `Download ${String(attachment.filename || 'file')}`);
-        container.append(card);
-    }
-}
-
 const chatFeedState = new WeakMap();
 
-export function renderChatFeed(owner, target, entries, {emptyMessage, knownTokens, participantId} = {}) {
+function isOwnEntry(entry, participantId) {
+    if (entry?.viewerIsOwner === true) return true;
+    const own = String(participantId || '').trim();
+    return Boolean(own) && String(entry?.authorId || '').trim() === own;
+}
+
+/** The rendered node of a message (first occurrence of its id), or null. */
+export function getChatFeedNode(target, id) {
+    return chatFeedState.get(target)?.get(`${id}:0`)?.node || null;
+}
+
+/**
+ * `lookup` is the whole loaded chat (tombstones included) used to resolve reply previews;
+ * `handlers` is the message controller (reply, edit, delete, reactions); `editSession` keeps
+ * the node being edited out of every refresh.
+ */
+export function renderChatFeed(owner, target, allEntries, {emptyMessage, knownTokens, participantId, lookup, handlers, editSession, extras = null} = {}) {
+    const entries = (Array.isArray(allEntries) ? allEntries : []).filter((entry) => !isTombstone(entry));
+    const byId = indexMessagesById(lookup || allEntries);
+    const joined = Boolean(String(participantId || '').trim());
+    editSession?.reconcile(new Set(entries.map((entry) => String(entry?.id || ''))));
     const previous = chatFeedState.get(target);
     const next = new Map();
     const ordered = [];
-    const nearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 48;
+    const nearBottom = isNearBottom(target);
     const selection = target.ownerDocument?.getSelection?.();
     const selectingText = selection && !selection.isCollapsed
         && (target.contains(selection.anchorNode) || target.contains(selection.focusNode));
     const occurrences = new Map();
+    const layout = computeChatLayout(entries);
+    let lastKey = '';
     for (const [index, entry] of entries.entries()) {
         const id = String(entry?.id || `entry-${index}`);
         const occurrence = occurrences.get(id) || 0;
         occurrences.set(id, occurrence + 1);
         const key = `${id}:${occurrence}`;
-        const signature = JSON.stringify([entry, knownTokens, participantId]);
+        lastKey = key;
+        const preview = resolveReplyPreview(entry, byId);
+        const signature = JSON.stringify([entry, knownTokens, participantId, preview]);
         const cached = previous?.get(key);
-        if (cached?.signature === signature && cached.node.parentNode === target) {
+        const editing = editSession?.isEditing(id) === true;
+        const isDivider = Boolean(extras?.dividerId) && id === extras.dividerId && occurrence === 0;
+        const entryLayout = isDivider ? { ...layout[index], grouped: false } : layout[index];
+        if ((editing || cached?.signature === signature) && cached?.node.parentNode === target) {
+            applyEntryLayout(cached, entryLayout);
+            applyRecordExtras(cached, entry, isDivider, extras);
             next.set(key, cached);
             ordered.push(cached.node);
             continue;
@@ -113,16 +91,34 @@ export function renderChatFeed(owner, target, entries, {emptyMessage, knownToken
         const chatEntry = item.querySelector('.webmeet-chat-entry');
         const isEvent = String(entry?.kind || '') === 'event';
         chatEntry.classList.toggle('webmeet-chat-entry-event', isEvent);
-        chatEntry.classList.toggle('webmeet-chat-entry-self', String(entry?.authorId || '').trim() === String(participantId || '').trim());
+        chatEntry.classList.toggle('webmeet-chat-entry-self', entry?.viewerIsOwner === true);
         item.querySelector('[data-role="chat-author"]').textContent = String(entry?.authorName || entry?.authorId || 'unknown');
-        item.querySelector('[data-role="chat-time"]').textContent = formatDate(entry?.createdAt);
+        const timeLabel = item.querySelector('[data-role="chat-time"]');
+        timeLabel.textContent = layout[index].timestamp;
+        if (layout[index].tooltip) timeLabel.title = layout[index].tooltip;
+        const groupedTime = document.createElement('span');
+        groupedTime.className = 'webmeet-chat-grouped-time';
+        groupedTime.textContent = layout[index].time;
+        chatEntry.append(groupedTime);
         const status = item.querySelector('[data-role="chat-event-status"]');
         status.hidden = !isEvent;
         status.textContent = isEvent ? String(entry?.metadata?.status || 'pending') : '';
         const textContainer = item.querySelector('[data-role="chat-text"]');
-        appendChatText(textContainer, formatChatEntryMessage(entry), knownTokens);
+        const messageText = formatChatEntryMessage(entry);
+        appendChatText(textContainer, messageText, knownTokens);
+        decorateMessage({
+            item, chatEntry, textContainer, entry, preview, handlers, joined,
+            onJump: (originalId) => highlightMessage(getChatFeedNode(target, originalId))
+        });
         appendChatAttachments(owner, textContainer, entry);
-        next.set(key, { signature, node: item });
+        decorateEntryExtras({ item, chatEntry, entry, extras });
+        if (!isLocalEntry(entry)) {
+            attachMessageActions(chatEntry, { entry, text: messageText, node: item, joined, handlers, ...entryActionContext(extras, entry) });
+        }
+        const record = { signature, node: item, layoutKey: '', separator: null, newDivider: null };
+        applyEntryLayout(record, entryLayout);
+        applyRecordExtras(record, entry, isDivider, extras);
+        next.set(key, record);
         ordered.push(item);
     }
     if (!ordered.length) {
@@ -134,6 +130,8 @@ export function renderChatFeed(owner, target, entries, {emptyMessage, knownToken
         next.set('empty', { signature: emptyMessage, node: empty });
         ordered.push(empty);
     }
+    const jumpAnchor = getJumpAnchor(target);
+    if (jumpAnchor) ordered.push(jumpAnchor);
     const retained = new Set(ordered);
     for (const node of Array.from(target.childNodes)) {
         if (!retained.has(node)) node.remove();
@@ -142,12 +140,18 @@ export function renderChatFeed(owner, target, entries, {emptyMessage, knownToken
         if (target.childNodes[index] !== node) target.insertBefore(node, target.childNodes[index] || null);
     });
     chatFeedState.set(target, next);
-    if (!selectingText && (!previous || nearBottom)) target.scrollTop = target.scrollHeight;
+    if (!selectingText && (!previous || nearBottom)) {
+        target.scrollTop = target.scrollHeight;
+        setJumpToLatestVisible(target, false);
+    } else if (lastKey && !previous?.has(lastKey) && !isOwnEntry(entries[entries.length - 1], participantId)) {
+        setJumpToLatestVisible(target, true);
+    }
 }
 
 export function filterChatEntries(entries, mode = 'normal') {
     const normalizedMode = mode === 'full' ? 'full' : 'normal';
     return (Array.isArray(entries) ? entries : []).filter((entry) => {
+        if (isTombstone(entry)) return false;
         const isEvent = String(entry?.kind || 'user') === 'event';
         if (normalizedMode === 'full') return true;
         return !isEvent;
@@ -310,7 +314,8 @@ export const dashboardRenderMethods = {
             this.state.meetingParticipantsById,
             this.canManageRooms(),
             this.state.joiningMeetingId,
-            this.state.showArchivedRooms
+            this.state.showArchivedRooms,
+            this.state.chatUnreadByRoom
         );
     },
 
@@ -701,13 +706,20 @@ export const dashboardRenderMethods = {
         const chatViewMode = this.state.chatViewMode === 'full' ? 'full' : 'normal';
         if (this.chatViewMode) this.chatViewMode.checked = chatViewMode === 'full';
         const visibleChat = filterChatEntries(this.state.chat, chatViewMode);
+        this.chatComponent?.messages?.reconcile(this.state.chat);
+        const extras = this.chatList ? prepareChatFeed(this, getChatFeedNode) : null;
         if (this.chatList) renderChatFeed(this, this.chatList, visibleChat, {
+            extras,
             knownTokens: knownAgentTokens,
             participantId: this.state.session?.participantIdentity,
+            lookup: this.state.chat,
+            handlers: this.chatComponent?.messages,
+            editSession: this.chatComponent?.messages?.editSession,
             emptyMessage: isArchiveReadOnlyView
                 ? 'No messages in this archived room.'
                 : 'No messages yet. Start the conversation.'
         });
+        finishChatFeed(this, extras, visibleChat);
 
     }
 

@@ -698,6 +698,7 @@ export const roomSessionMethods = {
             onConnected: ({ room, Track }) => {
                 if (!transition.isCurrent() || this.room !== room) return;
                 this.state.roomState = 'Connected';
+                this.syncChatPolling?.();
                 this.installJoinMaterialRefreshListeners();
                 this.scheduleJoinMaterialRefresh();
                 this.meetingNotesTranscription?.sync?.();
@@ -764,6 +765,7 @@ export const roomSessionMethods = {
         this.room = this.roomLiveKit.getRoom();
         this.mediaController.reset();
         this.state.roomState = 'Disconnected';
+        this.syncChatPolling?.();
         this.state.media = { microphone: false, camera: false, screen: false };
         this.state.mediaDeafened = false;
         this.state.mediaDeafenRestoreMicrophone = false;

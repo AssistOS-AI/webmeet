@@ -1,7 +1,8 @@
 import { findTriggerAt } from './find-trigger.js';
 
 const MENU_MAX_VISIBLE = 8;
-const TRIGGERS = ['@'];
+// '@' opens people and workspace references, ':' opens emoji shortcodes.
+const TRIGGERS = ['@', ':'];
 
 function clearChildren(node) {
     while (node && node.firstChild) {

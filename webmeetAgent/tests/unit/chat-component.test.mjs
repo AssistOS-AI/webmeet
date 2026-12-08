@@ -117,24 +117,18 @@ test('chat attachment upload stages in Explorer and publishes one chat and Black
     assert.deepEqual(refreshOptions, { ensureVisible: true });
 });
 
-test('chat paste and composer drop publish every transferred file', async () => {
+test('chat paste and file picker stage every transferred file in the tray; composer no longer owns drops', async () => {
     const { component } = makeComponent();
     const input = createListenerTarget();
     input.files = [];
     input.value = '';
     const composer = createListenerTarget();
-    const overlayAttributes = new Map();
-    const overlay = {
-        hidden: true,
-        setAttribute: (name, value) => overlayAttributes.set(name, value),
-    };
     const batches = [];
-    component.publishAttachments = async (files) => { batches.push(files.map((file) => file.name)); };
+    component.addToUploadTray = (files) => { batches.push(files.map((file) => file.name)); };
     component.setElements({
         chatComposer: composer,
         chatInput: { value: '' },
         chatFileInput: input,
-        chatDropOverlay: overlay,
     });
 
     let pastePrevented = 0;
@@ -158,31 +152,12 @@ test('chat paste and composer drop publish every transferred file', async () => 
     });
     assert.equal(pastePrevented, 1, 'text-only paste must retain the native textarea behavior');
 
-    const dragTransfer = { types: ['Files'], files: [{ name: 'drop-1.webp' }, { name: 'drop-2.gif' }] };
-    composer.dispatch('dragenter', { dataTransfer: dragTransfer, preventDefault() {} });
-    composer.dispatch('dragenter', { dataTransfer: dragTransfer, preventDefault() {} });
-    composer.dispatch('dragover', { dataTransfer: dragTransfer, preventDefault() {} });
-    assert.equal(dragTransfer.dropEffect, 'copy');
-    assert.equal(overlay.hidden, false);
-    assert.equal(composer.classList.contains('is-attachment-drag-active'), true);
-    composer.dispatch('dragleave', { preventDefault() {} });
-    assert.equal(overlay.hidden, false, 'nested dragleave must not hide the overlay');
-    let dropStopped = 0;
-    composer.dispatch('drop', {
-        dataTransfer: dragTransfer,
-        preventDefault() {},
-        stopPropagation: () => { dropStopped += 1; },
-    });
-
-    assert.equal(dropStopped, 1);
-    assert.equal(overlay.hidden, true);
-    assert.equal(overlayAttributes.get('aria-hidden'), 'true');
-    assert.deepEqual(batches[1], ['drop-1.webp', 'drop-2.gif']);
+    assert.equal(composer.listeners.has('drop'), false, 'drops are handled by the dashboard root, not the composer');
+    assert.equal(composer.listeners.has('dragenter'), false);
 
     input.files = [{ name: 'picker.png' }];
-    composer.dispatch('dragleave', { preventDefault() {} });
     input.dispatch('change');
-    assert.deepEqual(batches[2], ['picker.png']);
+    assert.deepEqual(batches[1], ['picker.png']);
     assert.equal(input.value, '');
 
     component.destroyAttachmentUpload();
@@ -443,7 +418,9 @@ test('sendChat renders returned store message before detail refresh completes', 
 
     assert.equal(state.chat.length, 1);
     assert.equal(state.chat[0].message, 'instant');
-    assert.equal(renderCount, 1);
+    assert.equal(state.chat[0].localState, undefined, 'the stored message replaced the pending entry');
+    // One render for the pending entry, one for the stored message.
+    assert.equal(renderCount, 2);
     resolveRefresh();
 });
 
@@ -488,4 +465,131 @@ test('composer mention overlay prunes selected mentions removed from the input',
     component.updateComposerMentionOverlay();
 
     assert.equal(component.selectedMentionTokens.has('@file:docs/readme.md'), false);
+});
+
+// --- slice B: peer payloads, server-owned flags, upsert -------------------
+
+import { toPeerChatMessage } from '../../IDE-plugins/webmeet-tool-button/components/webmeet-dashboard/services/chat/chat-message-wire.js';
+
+const OWNER_RESULT = () => ({
+    id: 'chat-9',
+    meetingId: 'meeting-1',
+    authorId: 'USER.3',
+    authorName: 'Ana',
+    message: 'hello',
+    kind: 'user',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    viewerIsOwner: true,
+    viewerCanDelete: true,
+    reactions: [{ emoji: '👍', count: 1, viewerReacted: true, names: ['Ana'] }]
+});
+
+function makePublishingComponent({ guest = false, runTool, extra = {} } = {}) {
+    const published = [];
+    const upserts = [];
+    const fixture = makeComponent({
+        isGuestSession: () => guest,
+        getRoom: () => ({ localParticipant: {} }),
+        publishRealtimePayload: async (payload) => { published.push(payload); },
+        upsertChatMessage: (message) => { upserts.push(message); },
+        sendPublicChat: async () => ({ message: OWNER_RESULT() }),
+        ...(runTool ? { runTool } : {}),
+        ...extra
+    });
+    return { ...fixture, published, upserts };
+}
+
+function assertPeerSafe(payload, source) {
+    assert.deepEqual(Object.keys(payload.message).filter((key) => key.startsWith('viewer')), []);
+    assert.equal('viewerReacted' in payload.message.reactions[0], false);
+    assert.deepEqual({ ...payload.message, authorId: undefined }, { ...toPeerChatMessage(source), authorId: undefined });
+}
+
+test('sendChat publishes only the peer copy: no viewerIsOwner or viewerCanDelete reaches LiveKit', async () => {
+    const { component, published, upserts } = makePublishingComponent({ runTool: async () => ({ message: OWNER_RESULT() }) });
+    component.elements = { chatInput: { value: 'hello' } };
+    await component.sendChat();
+    assert.equal(published.length, 1);
+    assert.equal(published[0].type, WEBMEET_EVENT_TYPES.CHAT_REALTIME);
+    assertPeerSafe(published[0], OWNER_RESULT());
+    assert.equal(published[0].message.authorId, 'p-1', 'receivers accept the payload only from the LiveKit identity');
+    assert.equal(upserts[0].viewerIsOwner, true, 'the local copy keeps the server flags');
+});
+
+test('guest sends publish the peer copy too', async () => {
+    const { component, published } = makePublishingComponent({ guest: true });
+    component.elements = { chatInput: { value: 'hello' } };
+    await component.sendChat();
+    assert.equal(published.length, 1);
+    assertPeerSafe(published[0], OWNER_RESULT());
+});
+
+test('attachment publish republishes the peer copy and applies the result through upsertChatMessage', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ id: 'b'.repeat(48), agent: 'explorer', localPath: 'blobs/x' }) });
+    const { component, published, upserts } = makePublishingComponent({
+        runTool: async () => ({ message: OWNER_RESULT(), blackboard: { revision: 2, widgets: [] } }),
+        extra: { refreshBlackboard: async () => {} }
+    });
+    component.elements = { chatAttachmentButton: { disabled: false, classList: { toggle() {} }, setAttribute() {} } };
+    try {
+        await component.publishAttachments([{ name: 'a.png', type: 'image/png', size: 4 }]);
+    } finally {
+        globalThis.fetch = previousFetch;
+    }
+    const chatPayloads = published.filter((payload) => payload.type === WEBMEET_EVENT_TYPES.CHAT_REALTIME);
+    assert.equal(chatPayloads.length, 1);
+    assertPeerSafe(chatPayloads[0], OWNER_RESULT());
+    assert.equal(upserts.length, 1);
+});
+
+test('an event-command audit message is republished through the peer wire only', async () => {
+    const audit = { ...OWNER_RESULT(), id: 'audit-1', kind: 'event', viewerIsOwner: false };
+    const { component, published, upserts } = makePublishingComponent({
+        runTool: async () => ({ auditMessage: audit, blackboard: null }),
+    });
+    component.elements = { chatInput: { value: '/event noop' } };
+    await component.sendChat();
+    const chat = published.filter((payload) => payload.type === WEBMEET_EVENT_TYPES.CHAT_REALTIME);
+    assert.equal(chat.length, 1);
+    assert.deepEqual(Object.keys(chat[0].message).filter((key) => key.startsWith('viewer')), []);
+    assert.equal(upserts[0].id, 'audit-1');
+});
+
+test('nothing is published when the peer wire rejects the message', async () => {
+    const { component, published } = makePublishingComponent({ runTool: async () => ({ message: OWNER_RESULT() }) });
+    await component.publishPeerMessage('meeting-1', 'not an object');
+    assert.deepEqual(published, []);
+});
+
+test('without a dashboard upsert the component replaces by id or appends', () => {
+    const { component, state } = makeComponent();
+    component.upsertChatMessage({ id: 'a', message: 'one' });
+    component.upsertChatMessage({ id: 'b', message: 'two' });
+    component.upsertChatMessage({ id: 'a', message: 'one edited' });
+    assert.deepEqual(state.chat.map((entry) => entry.message), ['one edited', 'two']);
+});
+
+test('edit, delete and react call the plain tools for signed-in users and the _guest tools for guests', async () => {
+    for (const guest of [false, true]) {
+        const { component, calls } = makeComponent({
+            isGuestSession: () => guest,
+            runTool: async (name, args) => { calls.push({ name, args }); return { message: { id: 'm1', ...args } }; }
+        });
+        calls.length = 0;
+        component.upsertChatMessage = () => {};
+        await component.messages.commitEdit('m1', 'new text');
+        await component.messages.deleteMessage('m1');
+        component.messages.getState().chat.push({ id: 'm1', kind: 'user', reactions: [] });
+        await component.messages.changeReaction('m1', '👍');
+        const suffix = guest ? '_guest' : '';
+        assert.deepEqual(calls.map((call) => call.name), [
+            `webmeet_chat_edit${suffix}`, `webmeet_chat_delete${suffix}`, `webmeet_chat_react${suffix}`
+        ]);
+        for (const call of calls) {
+            assert.equal(call.args.roomId, 'meeting-1');
+            assert.equal(call.args.participantId, guest ? 'p-1' : undefined);
+            assert.equal('authorId' in call.args || 'owner' in call.args, false);
+        }
+    }
 });

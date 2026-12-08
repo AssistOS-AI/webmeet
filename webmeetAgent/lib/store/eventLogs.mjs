@@ -130,10 +130,14 @@ export async function recordWorkspaceEvent(context, workspaceId, type, data = {}
     return event;
 }
 
-export async function listRoomEvents(context, roomId, { afterId = '' } = {}) {
+export async function readRoomEventSlice(context, roomId, { afterId = '' } = {}) {
     const targetRoomId = String(roomId || '').trim();
-    if (!targetRoomId) return [];
-    return (await listEventLog(path.join(context.eventsDir, targetRoomId), afterId)).events;
+    if (!targetRoomId) return { events: [], cursorFound: !String(afterId || '').trim() };
+    return await listEventLog(path.join(context.eventsDir, targetRoomId), afterId);
+}
+
+export async function listRoomEvents(context, roomId, { afterId = '' } = {}) {
+    return (await readRoomEventSlice(context, roomId, { afterId })).events;
 }
 
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;

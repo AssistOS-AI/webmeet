@@ -297,7 +297,8 @@ const WORKER_TOOLS = [
 ];
 const GUEST_ALLOWED_TOOLS = new Set([
     'webmeet_room_public_get', 'webmeet_room_join_guest', 'webmeet_room_guest_get', 'webmeet_chat_send_guest',
-    'webmeet_room_leave', 'webmeet_presence_heartbeat', 'webmeet_participant_avatar_update'
+    'webmeet_room_leave', 'webmeet_presence_heartbeat', 'webmeet_participant_avatar_update',
+    'webmeet_chat_list_guest', 'webmeet_chat_edit_guest', 'webmeet_chat_delete_guest', 'webmeet_chat_react_guest'
 ]);
 const GUEST = Object.freeze({ id: 'guest-visitor', roles: ['guest'], capabilities: [] });
 const SCOPED_USER = Object.freeze({
@@ -454,7 +455,7 @@ test('W5: every tool outside the guest allowlist rejects a guest grant in worker
     const descriptor = JSON.parse(await fs.readFile(new URL('../../mcp-config.json', import.meta.url), 'utf8'));
     const { pool } = await realPool(t, fixture.root);
     const denied = descriptor.tools.map((tool) => tool.name).filter((name) => !GUEST_ALLOWED_TOOLS.has(name));
-    assert.equal(denied.length, descriptor.tools.length - 7);
+    assert.equal(denied.length, descriptor.tools.length - GUEST_ALLOWED_TOOLS.size);
     for (const name of denied) {
         const result = await poolCall(pool, name, await envelopeFor(GUEST, name, { roomId: 'room_00000000-0000-4000-8000-000000000001' }));
         assert.equal(result.code, 1, name);

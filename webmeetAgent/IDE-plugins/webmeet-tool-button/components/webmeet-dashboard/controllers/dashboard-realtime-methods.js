@@ -6,6 +6,9 @@ import {
 } from '../services/webmeet-events.js';
 import { ROOM_EVENT_TYPES } from '../services/room/webmeet-room-events.js';
 import { runWebMeetTool } from '../services/webmeet-api-client.js';
+import { fromPeerChatMessage } from '../services/chat/chat-message-wire.js';
+import { ChatSyncController, keepLocalChatEntries } from './chat-sync-controller.js';
+import { ChatTypingController } from '../services/chat/chat-typing.js';
 
 export const dashboardRealtimeMethods = {
     usesLiveRosterForWorkspaceEvent(payload = {}) {
@@ -121,19 +124,26 @@ export const dashboardRealtimeMethods = {
             const payload = detail.payload && typeof detail.payload === 'object'
                 ? detail.payload
                 : null;
-            if (!payload?.message) return;
-            this.state.chat = Array.isArray(this.state.chat) ? this.state.chat : [];
-            const messageId = String(payload.message?.id || '').trim();
-            const existingIndex = messageId
-                ? this.state.chat.findIndex((entry) => String(entry?.id || '').trim() === messageId)
-                : -1;
-            if (existingIndex >= 0) {
-                this.state.chat[existingIndex] = payload.message;
-                this.renderFeedLists();
-                return;
-            }
-            this.state.chat.push(payload.message);
-            this.renderFeedLists();
+            this.applyPeerChatMessage(payload?.message);
+        });
+        this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.CHAT_TYPING, (event) => {
+            const payload = event?.detail?.payload || event?.detail?.parsed?.payload || {};
+            this.applyPeerChatTyping(payload);
+        });
+        this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.JOINED, () => {
+            this.syncChatPolling();
+        });
+        this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.LEFT, () => {
+            this.clearChatTyping();
+            this.syncChatPolling();
+        });
+        this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.CHAT_CHANGED, (event) => {
+            // A server hint only: the payload content is never applied, the chat is re-read.
+            const payload = event?.detail?.payload || {};
+            const hintMeetingId = String(payload.meetingId || '').trim();
+            const activeMeetingId = String(this.state.session?.meeting?.id || this.state.selectedMeetingId || '').trim();
+            if (hintMeetingId && activeMeetingId && hintMeetingId !== activeMeetingId) return;
+            this.scheduleChatReload('hint');
         });
         this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.BLACKBOARD_UPDATED, (event) => {
             void this.handleBlackboardUpdatedEvent?.(event);
@@ -155,6 +165,142 @@ export const dashboardRealtimeMethods = {
         this.webMeetRoom.addEventListener(ROOM_EVENT_TYPES.RECORDING_STARTED, () => {
             this.runBestEffortRealtimeRefresh(() => this.refreshMeetingDetailsFromRealtimeEvent());
         });
+    },
+
+    // A LiveKit `chat` payload is peer-controlled. It may insert an unknown id and may
+    // replace only an existing audit (`kind: "event"`) entry from the same sender; it never
+    // replaces a user message or a tombstone, and it never carries viewer flags.
+    applyPeerChatMessage(rawMessage) {
+        if (!rawMessage || typeof rawMessage !== 'object') return false;
+        const message = fromPeerChatMessage(rawMessage, { canDelete: this.canManageRooms?.() === true });
+        if (!message) return false;
+        const messageId = String(message.id || '').trim();
+        if (rawMessage.deletedAt || rawMessage.deletedBy) return false;
+        this.state.chat = Array.isArray(this.state.chat) ? this.state.chat : [];
+        const existingIndex = messageId
+            ? this.state.chat.findIndex((entry) => String(entry?.id || '').trim() === messageId)
+            : -1;
+        if (existingIndex >= 0) {
+            const existing = this.state.chat[existingIndex];
+            const sameSender = String(existing?.authorId || '').trim() === String(message.authorId || '').trim();
+            if (existing?.kind !== 'event' || message.kind !== 'event' || !sameSender) return false;
+            this.state.chat[existingIndex] = message;
+        } else {
+            this.state.chat.push(message);
+        }
+        this.chatTyping?.remove(message.authorId);
+        // Marks the insert as a newer local fact so an older in-flight reload cannot erase it.
+        this.chatSyncController?.noteLocalMutation();
+        this.renderFeedLists();
+        return true;
+    },
+
+    // Trusted tool-result path: replace or insert by id, then re-render.
+    upsertChatMessage(message) {
+        if (!message || typeof message !== 'object') return;
+        const messageId = String(message.id || '').trim();
+        this.state.chat = Array.isArray(this.state.chat) ? this.state.chat : [];
+        const index = messageId
+            ? this.state.chat.findIndex((entry) => String(entry?.id || '').trim() === messageId)
+            : -1;
+        if (index >= 0) this.state.chat[index] = message;
+        else this.state.chat.push(message);
+        this.chatSyncController?.noteLocalMutation();
+        // The local user just sent: the next input may publish typing again at once.
+        this.chatTyping?.stopLocal();
+        this.renderFeedLists();
+    },
+
+    ensureChatTyping() {
+        if (this.chatTyping) return this.chatTyping;
+        this.chatTyping = new ChatTypingController({
+            publish: ({ meetingId, participantId }) => this.publishRealtimePayload({
+                type: WEBMEET_EVENT_TYPES.CHAT_TYPING,
+                meetingId,
+                participantId
+            }),
+            canSend: () => {
+                const joinedId = String(this.state.session?.meeting?.id || '').trim();
+                const selectedId = String(this.state.selectedMeetingId || '').trim();
+                return Boolean(joinedId && joinedId === selectedId)
+                    && Boolean(this.room)
+                    && this.state.roomState === 'Connected';
+            },
+            getSelfId: () => String(this.state.session?.participantIdentity || '').trim(),
+            getMeetingId: () => String(this.state.session?.meeting?.id || '').trim(),
+            resolveName: (id) => {
+                const entry = (Array.isArray(this.state.participants) ? this.state.participants : [])
+                    .find((item) => String(item?.identity || item?.participantId || item?.id || '').trim() === id);
+                const remote = this.room?.remoteParticipants?.get?.(id);
+                return String(entry?.name || entry?.displayName || remote?.name || '').trim();
+            }
+        });
+        return this.chatTyping;
+    },
+
+    // Composer hook: call on every non-empty input. Publishes at most once per 3 s,
+    // only while connected to LiveKit for the selected room.
+    notifyChatTyping() {
+        return this.ensureChatTyping().notifyLocalInput();
+    },
+
+    // Peer payloads were already checked against the LiveKit sender by the room.
+    applyPeerChatTyping(payload = {}) {
+        const meetingId = String(payload?.meetingId || '').trim();
+        const activeMeetingId = String(this.state.session?.meeting?.id || '').trim();
+        if (!meetingId || meetingId !== activeMeetingId) return false;
+        return this.ensureChatTyping().receive(payload?.participantId);
+    },
+
+    clearChatTyping() {
+        this.chatTyping?.clear();
+    },
+
+    ensureChatSyncController() {
+        if (this.chatSyncController) return this.chatSyncController;
+        this.chatSyncController = new ChatSyncController({
+            runTool: (name, args) => runWebMeetTool(name, args),
+            getContext: () => ({
+                roomId: String(this.state.selectedMeetingId || '').trim(),
+                participantId: String(this.state.session?.participantIdentity || '').trim(),
+                guest: this.isGuestSession(),
+                connected: Boolean(this.room) || this.state.roomState === 'Connected',
+                chatVisible: this.state.chatSidebarVisible !== false,
+            }),
+            applyMessages: (roomId, messages) => {
+                if (String(this.state.selectedMeetingId || '').trim() !== roomId) return;
+                const previousIds = new Set((Array.isArray(this.state.chat) ? this.state.chat : [])
+                    .map((entry) => String(entry?.id || '').trim()));
+                for (const entry of messages) {
+                    const id = String(entry?.id || '').trim();
+                    if (id && !previousIds.has(id)) this.chatTyping?.remove(entry?.authorId);
+                }
+                this.state.chat = keepLocalChatEntries(messages, this.state.chat, roomId);
+                this.renderFeedLists();
+            },
+        });
+        return this.chatSyncController;
+    },
+
+    scheduleChatReload(reason = '') {
+        if (this.webMeetRoom?.disposed) return;
+        this.ensureChatSyncController().scheduleReload(reason);
+    },
+
+    startChatSync() {
+        if (this.webMeetRoom?.disposed) return;
+        this.ensureChatSyncController().start();
+    },
+
+    syncChatPolling() {
+        this.chatSyncController?.sync();
+    },
+
+    stopChatSync() {
+        this.chatSyncController?.dispose();
+        this.chatSyncController = null;
+        this.chatTyping?.dispose();
+        this.chatTyping = null;
     },
 
     async publishRealtimePayload(payload) {

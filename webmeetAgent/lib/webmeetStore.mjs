@@ -583,16 +583,16 @@ export async function listMeetingChat(context, meetingId, authInfo = null) {
     return await listMeetingChatImpl(context, meetingId, authInfo, messageServiceDeps);
 }
 
-export async function appendMeetingChat(context, { meetingId, authorId, authorName, message, kind = 'user', metadata = null, dedupeCommandId = '', authInfo = null, skipAccessCheck = false }) {
-    return await appendMeetingChatImpl(context, { meetingId, authorId, authorName, message, kind, metadata, dedupeCommandId, authInfo, skipAccessCheck }, messageServiceDeps);
+export async function appendMeetingChat(context, { meetingId, authorId, authorName, message, kind = 'user', metadata = null, dedupeCommandId = '', replyToId = '', authInfo = null, skipAccessCheck = false }) {
+    return await appendMeetingChatImpl(context, { meetingId, authorId, authorName, message, kind, metadata, dedupeCommandId, replyToId, authInfo, skipAccessCheck }, messageServiceDeps);
 }
 
 export async function updateMeetingChat(context, { meetingId, messageId, message, metadata, authInfo = null, skipAccessCheck = false }) {
     return await updateMeetingChatImpl(context, { meetingId, messageId, message, metadata, authInfo, skipAccessCheck }, messageServiceDeps);
 }
 
-export async function appendGuestMeetingChat(context, { meetingId, participantId, message }) {
-    return await appendGuestMeetingChatImpl(context, { meetingId, participantId, message }, messageServiceDeps);
+export async function appendGuestMeetingChat(context, { meetingId, participantId, message, replyToId = '' }) {
+    return await appendGuestMeetingChatImpl(context, { meetingId, participantId, message, replyToId }, messageServiceDeps);
 }
 
 export async function attachMeetingAgent(context, { meetingId, agentType, mode, authInfo = null }) {
@@ -835,5 +835,6 @@ export async function finalizeMeetingNotesSession(context, input = {}) {
 }
 
 export {
-    isAdminAuthInfo
+    isAdminAuthInfo,
+    messageServiceDeps
 };

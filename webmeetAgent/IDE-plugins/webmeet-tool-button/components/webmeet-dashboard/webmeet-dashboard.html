@@ -5,6 +5,17 @@
         <span class="webmeet-room-transition-spinner" aria-hidden="true"></span>
         <span id="webmeetRoomTransitionMessage">Connecting to room...</span>
     </div>
+    <div id="webmeetChatDropOverlay" class="webmeet-file-drop-overlay"
+         role="status" aria-live="polite" aria-hidden="true" hidden>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+            <path d="m21 15-5-5L5 21"></path>
+        </svg>
+        <span data-role="drop-label">Drop files to share</span>
+    </div>
     <div class="webmeet-dashboard-layout">
         <section class="webmeet-sidebar">
             <div class="webmeet-panel">
@@ -381,18 +392,17 @@
                                     data-local-action="downloadChatAttachment">Download</button>
                         </article>
                     </template>
+                    <div id="webmeetChatReplyBar" class="webmeet-chat-reply-bar" hidden>
+                        <span class="webmeet-chat-reply-bar-label">Replying to
+                            <strong id="webmeetChatReplyName" class="webmeet-chat-reply-bar-name"></strong></span>
+                        <span id="webmeetChatReplyText" class="webmeet-chat-reply-bar-text"></span>
+                        <button id="webmeetChatReplyCancel" type="button" class="webmeet-chat-reply-bar-cancel"
+                                data-local-action="cancelChatReply"
+                                title="Cancel reply (Escape)" aria-label="Cancel reply">&times;</button>
+                    </div>
+                    <div id="webmeetChatUploadTray" class="webmeet-chat-upload-tray"
+                         role="group" aria-label="Files to send" hidden></div>
                     <div id="webmeetChatComposer" class="webmeet-compose">
-                        <div id="webmeetChatDropOverlay" class="webmeet-chat-drop-overlay"
-                             aria-hidden="true" hidden>
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
-                                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                 stroke-linejoin="round" aria-hidden="true">
-                                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-                                <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                                <path d="m21 15-5-5L5 21"></path>
-                            </svg>
-                            <span>Drop files to upload</span>
-                        </div>
                         <div class="webmeet-chat-add-control">
                             <button id="webmeetChatAttachmentButton" type="button"
                                     class="general-button webmeet-chat-image-button"
@@ -429,6 +439,19 @@
                                       placeholder="Type a message..."></textarea>
                         </div>
                         <div class="webmeet-compose-actions">
+                            <button id="webmeetChatEmojiButton" type="button"
+                                    class="general-button webmeet-chat-emoji-button"
+                                    data-local-action="toggleChatEmojiPicker"
+                                    title="Add emoji" aria-label="Add emoji" aria-haspopup="dialog">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                     stroke="currentColor" stroke-width="2.1" stroke-linecap="round"
+                                     stroke-linejoin="round" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9"></circle>
+                                    <path d="M8.5 14a4.2 4.2 0 0 0 7 0"></path>
+                                    <path d="M9 9.5h.01"></path>
+                                    <path d="M15 9.5h.01"></path>
+                                </svg>
+                            </button>
                             <button id="webmeetChatActionButton" type="button" class="general-button webmeet-chat-action-button"
                                     data-mode="microphone" title="Hold to speak a Robo command"
                                     aria-label="Hold to speak a Robo command" aria-pressed="false">

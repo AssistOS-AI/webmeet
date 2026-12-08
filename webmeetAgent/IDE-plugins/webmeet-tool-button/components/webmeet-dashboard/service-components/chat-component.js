@@ -1,12 +1,26 @@
 import { runWebMeetTool } from '../services/webmeet-api-client.js';
 import {
     createChatAutocomplete,
+    createEmojiShortcodeProvider,
     createExplorerSearchAdapter,
+    createParticipantMentionProvider,
     createWorkspacePathsProvider,
     renderComposerMentionOverlayHtml
 } from '../services/chat-autocomplete/index.js';
 import { createBrowserRoboSpeechInput } from '../services/browser-robo-speech-input.js';
+import { createChatFileDrop, getTransferredFiles, GUEST_MESSAGE, NOT_JOINED_MESSAGE, hasTransferredFiles } from '../services/chat/chat-file-drop.js';
 import { WEBMEET_EVENT_TYPES } from '../services/webmeet-events.js';
+import { toPeerChatMessage } from '../services/chat/chat-message-wire.js';
+import { searchEmoji } from '../services/chat/chat-emoji-search.js';
+import { replaceShortcodesOutsideCode } from '../services/chat/chat-composer-text.js';
+import { ChatComposerController } from '../services/chat/chat-composer-controller.js';
+import { ChatSendQueue } from '../services/chat/chat-send-queue.js';
+import { ChatTextSender } from '../services/chat/chat-text-sender.js';
+import { MAX_UPLOAD_BYTES } from '../services/chat/chat-upload-tray.js';
+import { ChatMessageController } from './chat-message-controller.js';
+
+const MAX_CAPTION_CHARS = 4000;
+const COMMAND_PATTERN = /^\s*\/(?:robo|event)(?:\s|$)/i;
 
 const runTool = runWebMeetTool;
 
@@ -53,7 +67,51 @@ export class ChatComponent {
         this.resolveWorkspaceRoot = typeof options.resolveWorkspaceRoot === 'function'
             ? options.resolveWorkspaceRoot
             : defaultResolveWorkspaceRoot;
+        this.upsertChatMessage = typeof options.upsertChatMessage === 'function'
+            ? options.upsertChatMessage
+            : (message) => this.upsertLocalMessage(message);
+        this.notifyTyping = typeof options.notifyTyping === 'function' ? options.notifyTyping : () => {};
+        this.messages = new ChatMessageController({
+            runTool: (name, args) => this.runTool(name, args),
+            isGuestSession: () => this.isGuestSession(),
+            getState: () => this.getState(),
+            getSelectedMeeting: () => this.getSelectedMeeting(),
+            getSession: () => this.getSession(),
+            upsertChatMessage: (message) => this.upsertChatMessage(message),
+            renderFeedLists: () => this.renderFeedLists(),
+            setError: (message) => this.setError(message),
+            getFeedNode: options.getFeedNode
+        });
         this.elements = {};
+        this.sendQueue = new ChatSendQueue({
+            getState: () => this.getState(),
+            render: () => this.renderFeedLists()
+        });
+        this.textSender = new ChatTextSender({
+            queue: this.sendQueue,
+            getSelectedRoomId: () => this.getSelectedMeeting()?.id || '',
+            getSession: () => this.getSession(),
+            isGuestSession: () => this.isGuestSession(),
+            sendPublicChat: (roomId, message) => this.sendPublicChat(roomId, message),
+            runTool: (name, args) => this.runTool(name, args),
+            upsertChatMessage: (message) => this.upsertChatMessage(message),
+            publishPeerMessage: (roomId, message, authorId) => this.publishPeerMessage(roomId, message, authorId),
+            afterAuthenticatedSend: () => { void this.loadMeetingDetails().then(() => this.renderFeedLists()).catch(() => {}); },
+            setError: (message) => this.setError(message)
+        });
+        this.composer = new ChatComposerController({
+            getElements: () => this.elements,
+            // The state's own id first: it can be set before the room is in `meetings`.
+            getRoomId: () => this.getState()?.selectedMeetingId || this.getSelectedMeeting()?.id || '',
+            getMirrors: () => [this.mentionOverlay],
+            afterValueChange: () => this.updateComposerMentionOverlay(),
+            // Commands and voice transcripts are not "typing a message" for the other participants.
+            notifyTyping: () => {
+                if (!COMMAND_PATTERN.test(String(this.elements?.chatInput?.value || ''))) this.notifyTyping();
+            },
+            ...(options.composerOptions || {})
+        });
+        this.commandInFlight = false;
         this.autocomplete = null;
         this.autocompleteInput = null;
         this.autocompleteKeydownHandler = null;
@@ -65,7 +123,33 @@ export class ChatComponent {
         this.attachmentUploadHandlers = null;
         this.attachmentUploadQueue = [];
         this.attachmentUploadDrainPromise = null;
-        this.attachmentDragDepth = 0;
+        this.rootFileDrop = null;
+    }
+
+    /** Replace-or-insert by id; the dashboard supplies its own re-rendering version. */
+    upsertLocalMessage(message) {
+        const state = this.getState();
+        state.chat = Array.isArray(state.chat) ? state.chat : [];
+        const index = message?.id ? state.chat.findIndex((entry) => entry?.id === message.id) : -1;
+        if (index >= 0) state.chat[index] = message;
+        else state.chat.push(message);
+        this.renderFeedLists();
+    }
+
+    /**
+     * Republishes a stored message to the LiveKit call. Only the wire function's allow-listed
+     * copy leaves the browser (no viewer flags); a message it rejects is not published.
+     */
+    async publishPeerMessage(meetingId, message, authorId = '') {
+        if (!this.getRoom()?.localParticipant) return;
+        const peer = toPeerChatMessage(message);
+        if (!peer) return;
+        if (authorId) peer.authorId = authorId;
+        try {
+            await this.publishRealtimePayload({ type: WEBMEET_EVENT_TYPES.CHAT_REALTIME, meetingId, message: peer });
+        } catch (_) {
+            // Persisted chat already succeeded; realtime delivery is best effort.
+        }
     }
 
     getKnownAgentTokens() {
@@ -93,11 +177,32 @@ export class ChatComponent {
         this.destroyAttachmentUpload();
         this.destroyRoboSpeechInput();
         this.elements = elements;
+        this.messages.setElements(elements);
         this.syncRoboDraftState();
         this.initChatAutocomplete();
         this.initRoboSpeechInput();
         this.initAttachmentUpload();
+        this.composer.bind(elements);
         this.setAttachmentUploadBusy(Boolean(this.attachmentUploadDrainPromise));
+    }
+
+    /**
+     * Follows the dashboard's selected room: the composer parks the old room's draft and shows
+     * the new room's. The id is observed on the state object so every assignment is caught,
+     * wherever in the dashboard it happens.
+     */
+    observeRoomSelection(state) {
+        if (!state || typeof state !== 'object') return;
+        let current = String(state.selectedMeetingId || '');
+        Object.defineProperty(state, 'selectedMeetingId', {
+            configurable: true,
+            enumerable: true,
+            get: () => current,
+            set: (value) => {
+                current = value;
+                this.composer.switchRoom(String(value || ''));
+            }
+        });
     }
 
     initAttachmentUpload() {
@@ -109,56 +214,21 @@ export class ChatComponent {
         const onChange = () => {
             const files = Array.from(input.files || []);
             input.value = '';
-            if (files.length) void this.publishAttachments(files);
+            if (files.length) this.addToUploadTray(files);
         };
         const onPaste = (event) => {
             const files = this.getTransferredFiles(event.clipboardData);
             if (!files.length) return;
             event.preventDefault();
-            void this.publishAttachments(files);
-        };
-        const onDragEnter = (event) => {
-            if (!this.hasTransferredFiles(event.dataTransfer)) return;
-            event.preventDefault();
-            this.attachmentDragDepth += 1;
-            this.setAttachmentDropActive(true);
-        };
-        const onDragOver = (event) => {
-            if (!this.hasTransferredFiles(event.dataTransfer)) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-            this.setAttachmentDropActive(true);
-        };
-        const onDragLeave = (event) => {
-            if (!this.attachmentDragDepth) return;
-            event.preventDefault();
-            this.attachmentDragDepth = Math.max(0, this.attachmentDragDepth - 1);
-            if (!this.attachmentDragDepth) this.setAttachmentDropActive(false);
-        };
-        const onDrop = (event) => {
-            if (!this.hasTransferredFiles(event.dataTransfer)) return;
-            event.preventDefault();
-            event.stopPropagation?.();
-            const files = this.getTransferredFiles(event.dataTransfer);
-            this.attachmentDragDepth = 0;
-            this.setAttachmentDropActive(false);
-            if (files.length) void this.publishAttachments(files);
+            this.addToUploadTray(files);
         };
         input.addEventListener('change', onChange);
         composer.addEventListener('paste', onPaste);
-        composer.addEventListener('dragenter', onDragEnter);
-        composer.addEventListener('dragover', onDragOver);
-        composer.addEventListener('dragleave', onDragLeave);
-        composer.addEventListener('drop', onDrop);
         this.attachmentUploadHandlers = {
             input,
             composer,
             onChange,
-            onPaste,
-            onDragEnter,
-            onDragOver,
-            onDragLeave,
-            onDrop
+            onPaste
         };
     }
 
@@ -166,37 +236,77 @@ export class ChatComponent {
         const handlers = this.attachmentUploadHandlers;
         handlers?.input?.removeEventListener?.('change', handlers.onChange);
         handlers?.composer?.removeEventListener?.('paste', handlers.onPaste);
-        handlers?.composer?.removeEventListener?.('dragenter', handlers.onDragEnter);
-        handlers?.composer?.removeEventListener?.('dragover', handlers.onDragOver);
-        handlers?.composer?.removeEventListener?.('dragleave', handlers.onDragLeave);
-        handlers?.composer?.removeEventListener?.('drop', handlers.onDrop);
-        this.attachmentDragDepth = 0;
-        this.setAttachmentDropActive(false);
         this.attachmentUploadHandlers = null;
     }
 
     getTransferredFiles(transfer = null) {
-        const itemFiles = Array.from(transfer?.items || [])
-            .filter((item) => item?.kind === 'file')
-            .map((item) => item.getAsFile?.())
-            .filter(Boolean);
-        return itemFiles.length ? itemFiles : Array.from(transfer?.files || []).filter(Boolean);
+        return getTransferredFiles(transfer);
     }
 
     hasTransferredFiles(transfer = null) {
-        if (Array.from(transfer?.items || []).some((item) => item?.kind === 'file')) return true;
-        if (Array.from(transfer?.files || []).length) return true;
-        return Array.from(transfer?.types || []).includes('Files');
+        return hasTransferredFiles(transfer);
     }
 
-    setAttachmentDropActive(active) {
-        const isActive = active === true;
-        this.elements?.chatComposer?.classList?.toggle?.('is-attachment-drag-active', isActive);
-        const overlay = this.elements?.chatDropOverlay;
-        if (overlay) {
-            overlay.hidden = !isActive;
-            overlay.setAttribute?.('aria-hidden', isActive ? 'false' : 'true');
+    canShareFiles() {
+        return !this.isGuestSession() && Boolean(this.getSession()?.participantIdentity);
+    }
+
+    /** Why files cannot be shared right now, or an empty string. */
+    getUploadBlockedMessage() {
+        if (this.isGuestSession()) return GUEST_MESSAGE;
+        return this.getSession()?.participantIdentity ? '' : NOT_JOINED_MESSAGE;
+    }
+
+    /**
+     * Drop-anywhere, paste and the file picker stage files in the tray instead of uploading.
+     * The 15 MB limit is checked here, naming each refused file.
+     */
+    addToUploadTray(files = []) {
+        const blocked = this.getUploadBlockedMessage();
+        if (blocked) {
+            this.setError(blocked);
+            return { added: [], rejected: [] };
         }
+        const result = this.composer.tray.add(files);
+        if (result.rejected.length) {
+            const limit = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+            this.setError(`Not added, larger than ${limit} MB: ${result.rejected.join(', ')}`);
+        }
+        if (result.added.length) this.elements?.chatInput?.focus?.();
+        return result;
+    }
+
+    removeUpload(id) {
+        return this.composer.tray.remove(String(id || ''));
+    }
+
+    toggleEmojiPicker() {
+        return this.composer.toggleEmojiPicker();
+    }
+
+    attachRootFileDrop({ root, getOverlay = () => null, windowTarget, setTimer, clearTimer, silenceMs } = {}) {
+        this.destroyRootFileDrop();
+        this.rootFileDrop = createChatFileDrop({
+            root,
+            getOverlay,
+            windowTarget,
+            setTimer,
+            clearTimer,
+            silenceMs,
+            getRoomName: () => {
+                const meeting = this.getSelectedMeeting();
+                return meeting?.title || meeting?.name || '';
+            },
+            getBlockedMessage: () => this.getUploadBlockedMessage(),
+            onFiles: (files) => { this.addToUploadTray(files); },
+            onDenied: (message) => this.setError(message)
+        });
+        return this.rootFileDrop;
+    }
+
+    destroyRootFileDrop() {
+        this.rootFileDrop?.destroy?.();
+        this.rootFileDrop = null;
     }
 
     setAttachmentUploadBusy(busy) {
@@ -207,12 +317,19 @@ export class ChatComponent {
         button.setAttribute('aria-busy', busy === true ? 'true' : 'false');
     }
 
-    publishAttachments(files = [], {boardId = '', position = null} = {}) {
+    /**
+     * Publishes files in order through the shared queue. `caption` becomes the message text of
+     * the FIRST file only. `onFailed(file, { caption })` runs for a file that did not publish.
+     */
+    publishAttachments(files = [], {boardId = '', position = null, caption = '', onFailed = null, roomId = ''} = {}) {
         const nextFiles = Array.from(files || []).filter(Boolean);
         if (!nextFiles.length) return Promise.resolve();
         nextFiles.forEach((file, index) => this.attachmentUploadQueue.push({
             file,
             boardId: String(boardId || '').trim(),
+            caption: index === 0 ? String(caption || '') : '',
+            onFailed,
+            roomId: String(roomId || ''),
             position: position && Number.isFinite(Number(position.x)) && Number.isFinite(Number(position.y))
                 ? {x: Number(position.x) + index * 24, y: Number(position.y) + index * 24}
                 : null
@@ -231,10 +348,14 @@ export class ChatComponent {
         try {
             while (this.attachmentUploadQueue.length) {
                 const upload = this.attachmentUploadQueue.shift();
+                let published = false;
                 try {
-                    await this.publishAttachmentFile(upload.file, upload);
+                    published = await this.publishAttachmentFile(upload.file, upload) !== false;
                 } catch (error) {
                     this.setError(`Failed to publish file: ${error.message}`);
+                }
+                if (!published) {
+                    try { upload.onFailed?.(upload.file, { caption: upload.caption }); } catch (_) { /* Reporting is best effort. */ }
                 }
             }
         } finally {
@@ -242,16 +363,22 @@ export class ChatComponent {
         }
     }
 
-    async publishAttachmentFile(file, {boardId: requestedBoardId = '', position = null} = {}) {
+    /** Returns true only when the file was published; every failure is reported and returns false. */
+    async publishAttachmentFile(file, {boardId: requestedBoardId = '', position = null, caption = '', roomId = ''} = {}) {
         const meeting = this.getSelectedMeeting();
         const session = this.getSession();
         if (!meeting || !session?.participantIdentity) {
             this.setError('Join the meeting before uploading a file.');
-            return;
+            return false;
         }
-        if (Number(file?.size || 0) > 15 * 1024 * 1024) {
-            this.setError('Files may not exceed 15 MB.');
-            return;
+        // Staged files belong to the room they were staged in; a room change mid-queue stops them.
+        if (roomId && String(meeting.id || '') !== roomId) {
+            this.setError(`${file?.name || 'File'} was not sent because the room changed.`);
+            return false;
+        }
+        if (Number(file?.size || 0) > MAX_UPLOAD_BYTES) {
+            this.setError(`${file?.name || 'File'} may not exceed 15 MB.`);
+            return false;
         }
         try {
             const boardId = requestedBoardId || await this.resolveActiveBoardId(meeting, session);
@@ -276,12 +403,11 @@ export class ChatComponent {
                     agent: staged.agent,
                     localPath: staged.localPath
                 },
-                ...(position ? {position} : {})
+                ...(position ? {position} : {}),
+                ...(caption ? {caption} : {})
             });
             if (!result?.message || !result?.blackboard) throw new Error('File publishing returned an incomplete result.');
-            const state = this.getState();
-            state.chat = Array.isArray(state.chat) ? state.chat : [];
-            if (!state.chat.some((entry) => entry?.id === result.message.id)) state.chat.push(result.message);
+            this.upsertChatMessage(result.message);
             try {
                 await this.refreshBlackboard(result, { ensureVisible: true });
             } catch (error) {
@@ -289,7 +415,7 @@ export class ChatComponent {
             }
             this.renderFeedLists();
             if (this.getRoom()?.localParticipant) {
-                await this.publishRealtimePayload({ type: WEBMEET_EVENT_TYPES.CHAT_REALTIME, meetingId: meeting.id, message: result.message }).catch(() => {});
+                await this.publishPeerMessage(meeting.id, result.message);
                 await this.publishRealtimePayload({
                     type: WEBMEET_EVENT_TYPES.BLACKBOARD_UPDATED,
                     meetingId: meeting.id,
@@ -298,8 +424,10 @@ export class ChatComponent {
                     changeType: 'create'
                 }).catch(() => {});
             }
+            return true;
         } catch (error) {
             this.setError(`Failed to publish file: ${error.message}`);
+            return false;
         }
     }
 
@@ -332,10 +460,28 @@ export class ChatComponent {
         return result || { status: 'unsupported', requested: false };
     }
 
+    /**
+     * Failed messages cannot outlive the component: park each text in its room's draft, where
+     * the viewer finds it again, before the queue stops answering reloads.
+     */
+    parkFailedSends() {
+        for (const record of this.sendQueue.records.values()) {
+            if (record.inFlight || record.localState !== 'failed') continue;
+            const existing = this.composer.drafts.load(record.roomId);
+            this.composer.drafts.write(record.roomId, existing ? `${existing}\n${record.text}` : record.text);
+        }
+    }
+
     destroy() {
+        // The composer saves its own draft first, so the parked text is appended to it.
+        this.composer.destroy();
+        this.parkFailedSends();
+        this.sendQueue.dispose();
+        this.destroyRootFileDrop();
         this.destroyAttachmentUpload();
         this.destroyRoboSpeechInput();
         this.destroyChatAutocomplete();
+        this.messages.destroy();
     }
 
     syncRoboDraftState() {
@@ -349,7 +495,11 @@ export class ChatComponent {
         if (!input || typeof window === 'undefined' || typeof document === 'undefined') return;
         const composer = input.closest('.webmeet-compose') || input.parentElement || null;
         const inputShell = this.ensureChatInputShell(input, composer);
+        // People are listed first under '@' (plain text, never a routing instruction); guests
+        // see them too, because a roster name is the same display name everyone already sees.
         const providers = [];
+        const peopleProvider = createParticipantMentionProvider({ getParticipants: () => this.getRosterParticipants() });
+        if (peopleProvider) providers.push(peopleProvider);
         if (!this.isGuestSession()) {
             const searchAdapter = createExplorerSearchAdapter({
                 callExplorerTool: (name, args, options) => this.callExplorerTool(name, args, options),
@@ -362,6 +512,8 @@ export class ChatComponent {
                 if (pathsProvider) providers.push(pathsProvider);
             }
         }
+        const emojiProvider = createEmojiShortcodeProvider({ searchEmoji });
+        if (emojiProvider) providers.push(emojiProvider);
 
         if (composer && typeof getComputedStyle === 'function' && getComputedStyle(composer).position === 'static') {
             composer.style.position = 'relative';
@@ -384,6 +536,13 @@ export class ChatComponent {
         // Keydown listener in capture phase keeps autocomplete from being preempted
         // by the chat send-on-Enter shortcut wired in webmeet-dashboard.
         input.addEventListener('keydown', this.autocompleteKeydownHandler, true);
+    }
+
+    /** The visible room roster as `{ id, name, isAgent }`; the provider drops agents and id-only rows. */
+    getRosterParticipants() {
+        const roomId = String(this.getSelectedMeeting()?.id || '');
+        const roster = this.getState()?.meetingParticipantsById?.[roomId];
+        return Array.isArray(roster) ? roster : [];
     }
 
     ensureChatInputShell(input, composer) {
@@ -484,55 +643,76 @@ export class ChatComponent {
             return;
         }
         const message = String(this.elements.chatInput?.value || '').trim();
+        const isCommand = COMMAND_PATTERN.test(message);
+        // Command text always runs the command (push-to-talk ends here) and leaves the tray
+        // alone; otherwise staged files go out and the composer text becomes their caption.
+        if (!isCommand && this.composer.hasUploads) {
+            await this._sendUploads(meeting, message);
+            return;
+        }
         if (!message) return;
 
-        if (/^\/(?:robo|event)(?:\s|$)/i.test(message)) {
-            await this._sendEventCommand(meeting, message, session);
+        if (isCommand) {
+            if (this.commandInFlight) return;
+            this.commandInFlight = true;
+            try {
+                await this._sendEventCommand(meeting, message, session);
+            } finally {
+                this.commandInFlight = false;
+            }
             return;
         }
 
-        if (this.isGuestSession()) {
-            await this._sendGuestChat(meeting, message, session);
+        const replyToId = this.messages.getReplyToId();
+        const localId = this.sendQueue.add({
+            roomId: meeting.id,
+            text: replaceShortcodesOutsideCode(message),
+            replyToId,
+            authorId: session.participantIdentity,
+            authorName: String(session.participant?.displayName || '').trim() || 'You'
+        });
+        // The text now lives in the pending entry: the composer is free for the next message.
+        this.messages.clearReply();
+        this.composer.clearAfterSend();
+        await this.textSender.deliver(localId);
+    }
+
+    retryChatSend(localId) {
+        return this.textSender.retry(localId);
+    }
+
+    discardFailedChat(localId) {
+        return this.textSender.discard(localId);
+    }
+
+    /**
+     * Publishes the staged files in order. The composer text is the caption of the first file's
+     * message only. Files that fail go back to the tray, and a failed caption back to the
+     * composer when it is still empty, so nothing the viewer typed is lost.
+     */
+    async _sendUploads(meeting, message) {
+        // A caption that returned with a failed upload is sent first, then what was typed since.
+        const stored = this.composer.tray.items.find((item) => item.caption)?.caption || '';
+        const caption = [stored, replaceShortcodesOutsideCode(message).trim()].filter(Boolean).join('\n');
+        if (caption.length > MAX_CAPTION_CHARS) {
+            this.setError(`A caption may have at most ${MAX_CAPTION_CHARS} characters.`);
             return;
         }
-
-        try {
-            const result = await this.runTool('webmeet_chat_send', {
-                roomId: meeting.id,
-                message
-            });
-            const persistedMessage = result?.message && typeof result.message === 'object'
-                ? result.message
-                : null;
-            if (!persistedMessage) {
-                throw new Error('Chat send did not return a message.');
-            }
-            const state = this.getState();
-            state.chat = Array.isArray(state.chat) ? state.chat : [];
-            if (!state.chat.some((entry) => entry?.id && entry.id === persistedMessage.id)) {
-                state.chat.push(persistedMessage);
-            }
-            this.elements.chatInput.value = '';
-            this.updateComposerMentionOverlay();
-            this.renderFeedLists();
-            if (this.getRoom()?.localParticipant) {
-                try {
-                    await this.publishRealtimePayload({
-                        type: WEBMEET_EVENT_TYPES.CHAT_REALTIME,
-                        meetingId: meeting.id,
-                        message: {
-                            ...persistedMessage,
-                            authorId: session.participantIdentity
-                        }
-                    });
-                } catch (err) {
-                    // Persisted chat already succeeded; realtime delivery is best effort.
+        const files = this.composer.tray.files;
+        this.composer.tray.clear();
+        this.composer.clearAfterSend();
+        const onFailed = (file, { caption: lost = '' } = {}) => {
+            if (!this.textSender.isSelectedRoom(meeting.id)) {
+                // The tray is not this room's any more: keep the caption in the room's draft.
+                if (lost) {
+                    const existing = this.composer.drafts.load(meeting.id);
+                    this.composer.drafts.write(meeting.id, existing ? `${existing}\n${lost}` : lost);
                 }
+                return;
             }
-            void this.loadMeetingDetails().then(() => this.renderFeedLists()).catch(() => {});
-        } catch (error) {
-            this.setError(`Failed to send message: ${error.message}`);
-        }
+            this.composer.tray.add([file], { caption: lost });
+        };
+        await this.publishAttachments(files, { caption, onFailed, roomId: String(meeting.id || '') });
     }
 
     async _sendEventCommand(meeting, message, session) {
@@ -557,8 +737,6 @@ export class ChatComponent {
             boardId = await this.resolveActiveBoardId(meeting, session);
             if (!boardId) throw new Error('The active Blackboard workspace is unavailable.');
             notifyStatus('started');
-            this.elements.chatInput.value = '';
-            this.updateComposerMentionOverlay();
             const eventInput = isRobo ? message : message.replace(/^\/event\s*/i, '').trim();
             const result = await this.runTool('webmeet_event_command', {
                 roomId: meeting.id,
@@ -570,20 +748,12 @@ export class ChatComponent {
                 commandId
             });
             if (result?.auditMessage) {
-                const state = this.getState();
-                state.chat = Array.isArray(state.chat) ? state.chat : [];
-                const index = state.chat.findIndex((entry) => entry?.id === result.auditMessage.id);
-                if (index >= 0) state.chat[index] = result.auditMessage;
-                else state.chat.push(result.auditMessage);
-                if (this.getRoom()?.localParticipant) {
-                    await this.publishRealtimePayload({
-                        type: WEBMEET_EVENT_TYPES.CHAT_REALTIME,
-                        meetingId: meeting.id,
-                        message: result.auditMessage
-                    }).catch(() => {});
-                }
+                this.upsertChatMessage(result.auditMessage);
+                await this.publishPeerMessage(meeting.id, result.auditMessage);
             }
             if (result?.ok === false) throw new Error(result?.error?.message || 'Blackboard event failed.');
+            // The command is kept in the composer until the call has succeeded, so a failure loses nothing.
+            if (String(this.elements.chatInput?.value || '').trim() === message) this.composer.clearAfterSend();
             if (result?.clientAction) await this.executeBlackboardClientAction(result.clientAction);
             if (result?.visibilityPayload || result?.blackboard) {
                 await this.refreshBlackboard(result).catch(() => {});
@@ -606,37 +776,4 @@ export class ChatComponent {
             this.setError(`Failed to run blackboard event: ${error.message}`);
         }
     }
-
-    async _sendGuestChat(meeting, message, session) {
-        try {
-            const result = await this.sendPublicChat(meeting.id, message);
-            this.elements.chatInput.value = '';
-            this.updateComposerMentionOverlay();
-            const newMessage = result?.message || {
-                authorId: session.participantIdentity,
-                authorName: session.participant?.displayName || 'Guest',
-                message,
-                createdAt: new Date().toISOString()
-            };
-            const state = this.getState();
-            state.chat.push(newMessage);
-            this.renderFeedLists();
-
-            if (this.getRoom()?.localParticipant) {
-                try {
-                    const chatPayload = {
-                        type: WEBMEET_EVENT_TYPES.CHAT_REALTIME,
-                        meetingId: meeting.id,
-                        message: newMessage
-                    };
-                    await this.publishRealtimePayload(chatPayload);
-                } catch (err) {
-                    // Persisted chat already succeeded; realtime delivery is best effort.
-                }
-            }
-        } catch (error) {
-            this.setError(`Failed to send message: ${error.message}`);
-        }
-    }
-
 }

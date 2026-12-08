@@ -13,6 +13,11 @@ function requireString(value, name) {
     return normalized;
 }
 
+function optionalReplyToId(value) {
+    const replyToId = String(value || '').trim();
+    return replyToId ? { replyToId } : {};
+}
+
 function requireObject(value, name) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new Error(`Missing WebMeet room field: ${name}`);
@@ -58,10 +63,11 @@ export class AuthenticatedWebMeetRoomApi {
         });
     }
 
-    async sendChat({ meetingId = '', roomId = '', message = '' } = {}) {
+    async sendChat({ meetingId = '', roomId = '', message = '', replyToId = '' } = {}) {
         return this.runTool('webmeet_chat_send', {
             roomId: requireString(roomId || meetingId, 'roomId'),
-            message: requireString(message, 'message')
+            message: requireString(message, 'message'),
+            ...optionalReplyToId(replyToId)
         });
     }
 
@@ -106,11 +112,12 @@ export class GuestWebMeetRoomApi {
         });
     }
 
-    async sendChat({ meetingId = '', roomId = '', participantId = '', message = '' } = {}) {
+    async sendChat({ meetingId = '', roomId = '', participantId = '', message = '', replyToId = '' } = {}) {
         return this.runTool('webmeet_chat_send_guest', {
             roomId: requireString(roomId || meetingId, 'roomId'),
             participantId: requireString(participantId, 'participantId'),
-            message: requireString(message, 'message')
+            message: requireString(message, 'message'),
+            ...optionalReplyToId(replyToId)
         });
     }
 

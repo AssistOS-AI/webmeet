@@ -29,14 +29,16 @@ function sortMeetingsByName(meetings) {
 export class MeetingListController {
     constructor() {
         this.meetingListElement = null;
+        this.unreadByRoom = {};
     }
 
     setElement(element) {
         this.meetingListElement = element || null;
     }
 
-    render(meetings, selectedMeetingId, meetingParticipantsById, canManageRooms = false, joiningMeetingId = '', showArchivedRooms = false) {
+    render(meetings, selectedMeetingId, meetingParticipantsById, canManageRooms = false, joiningMeetingId = '', showArchivedRooms = false, unreadByRoom = {}) {
         if (!this.meetingListElement) return;
+        this.unreadByRoom = unreadByRoom && typeof unreadByRoom === 'object' ? unreadByRoom : {};
         const safeMeetings = sortMeetingsByName(Array.isArray(meetings) ? meetings : []);
         const activeMeetings = safeMeetings.filter((entry) => !this.isArchivedRoom(entry));
         const archivedMeetings = canManageRooms && showArchivedRooms
@@ -77,12 +79,21 @@ export class MeetingListController {
                             ${isArchived ? '<span class="webmeet-room-archived-label">Archived</span>' : ''}
                         </div>
                     </div>
+                    ${this.renderUnreadBadge(entry.id)}
                     ${isJoining ? '<span class="webmeet-room-join-spinner" aria-hidden="true"></span>' : ''}
                 </div>
                 ${this.renderRoomActions(entry, canManageRooms, isArchived)}
                 ${this.renderMeetingParticipants(meetingParticipantsById, entry.id)}
             </div>
         `;
+    }
+
+    /** Unread chat messages of a room whose chat this browser has loaded; nothing is fetched for the others. */
+    renderUnreadBadge(roomId) {
+        const count = Math.floor(Number(this.unreadByRoom?.[roomId]) || 0);
+        if (count <= 0) return '';
+        const label = `${count} unread message${count === 1 ? '' : 's'} since you last viewed this room`;
+        return `<span class="webmeet-room-unread-badge" title="${label}" aria-label="${label}">${count > 99 ? '99+' : count}</span>`;
     }
 
     renderRoomIcon(isGuestRoom, isArchived) {

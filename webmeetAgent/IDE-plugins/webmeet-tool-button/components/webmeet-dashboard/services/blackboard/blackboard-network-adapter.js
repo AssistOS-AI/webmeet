@@ -1,4 +1,5 @@
 import { WEBMEET_EVENT_TYPES, parseWebMeetEvent } from '../webmeet-events.js';
+import { toPeerChatMessage } from '../chat/chat-message-wire.js';
 import {
     encodeBlackboardProtocolMessage,
     parseBlackboardProtocolMessage
@@ -455,7 +456,7 @@ export class BlackboardNetworkAdapter {
         await this.publishRealtimePayload({
             type: WEBMEET_EVENT_TYPES.CHAT_REALTIME,
             meetingId: this.roomId,
-            message: response.auditMessage
+            message: toPeerChatMessage(response.auditMessage)
         }).catch(() => {});
     }
 

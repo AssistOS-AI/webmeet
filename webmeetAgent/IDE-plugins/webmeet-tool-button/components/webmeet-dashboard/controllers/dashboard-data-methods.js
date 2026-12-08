@@ -1,9 +1,29 @@
 import { runWebMeetTool } from '../services/webmeet-api-client.js';
 import { isMissingMeetingError } from '../services/dashboard-utils.js';
 import { WEBMEET_EVENT_TYPES, parseWebMeetEvent } from '../services/webmeet-events.js';
+import { keepLocalChatEntries } from './chat-sync-controller.js';
 
 const runTool = runWebMeetTool;
 const MEETING_GET_CACHE_TTL_MS = 1500;
+
+// The server marks agent participants (RoboTeam) with `kind: 'agent'` and `attributes.webmeetAgent`.
+export function isAgentParticipantRow(entry) {
+    return String(entry?.kind || '').trim() === 'agent'
+        || String(entry?.attributes?.webmeetAgent || '').trim() === 'true';
+}
+
+// One roster row from a `details.participants` entry; `previousMicOn` keeps the last known mic state.
+export function rosterRowFromParticipant(entry, previousMicOn) {
+    const id = String(entry?.id || '').trim();
+    return {
+        id,
+        name: String(entry?.displayName || entry?.id || 'Participant').trim() || 'Participant',
+        micOn: typeof entry?.micOn === 'boolean'
+            ? entry.micOn
+            : (typeof previousMicOn === 'boolean' ? previousMicOn : false),
+        isAgent: isAgentParticipantRow(entry)
+    };
+}
 
 export const dashboardDataMethods = {
     getMeetingGetCacheKey(meetingId, includeParticipants = false) {
@@ -275,16 +295,9 @@ export const dashboardDataMethods = {
             const previousMicStateById = new Map(
                 previousRoster.map((entry) => [String(entry?.id || '').trim(), entry?.micOn])
             );
-            const roster = participants.map((entry) => ({
-                id: String(entry?.id || '').trim(),
-                name: String(entry?.displayName || entry?.id || 'Participant').trim() || 'Participant',
-                micOn: typeof entry?.micOn === 'boolean'
-                    ? entry.micOn
-                    : (typeof previousMicStateById.get(String(entry?.id || '').trim()) === 'boolean'
-                        ? previousMicStateById.get(String(entry?.id || '').trim())
-                        : false),
-                isAgent: false
-            })).filter((entry) => entry.id);
+            const roster = participants
+                .map((entry) => rosterRowFromParticipant(entry, previousMicStateById.get(String(entry?.id || '').trim())))
+                .filter((entry) => entry.id);
             for (const agent of agents) {
                 const participantIdentity = String(agent?.participantIdentity || agent?.participant?.identity || '').trim();
                 if (!participantIdentity || roster.some((entry) => entry.id === participantIdentity)) {
@@ -387,6 +400,17 @@ export const dashboardDataMethods = {
         this.state.meetingParticipantsById = nextMap;
     },
 
+    // Writes a chat list read by loadMeetingDetails. When a peer or local message was applied
+    // while the read was pending, the list is stale: keep the feed and read the chat again.
+    applyLoadedChat(messages, meetingId, mutationSeqAtReadStart) {
+        if (this.chatSyncController && this.chatSyncController.mutationSeq !== mutationSeqAtReadStart) {
+            this.scheduleChatReload?.('details-stale');
+            return false;
+        }
+        this.state.chat = keepLocalChatEntries(Array.isArray(messages) ? messages : [], this.state.chat, meetingId);
+        return true;
+    },
+
     async loadMeetingDetails(options = {}) {
         if (this.webMeetRoom?.disposed) return;
         const expectedMeetingId = String(options.expectedMeetingId || this.state.selectedMeetingId || '').trim();
@@ -414,13 +438,14 @@ export const dashboardDataMethods = {
         this.loadParticipantAudioSettings();
         if (this.isGuestSession()) {
             if (options.afterRoster && !(await options.afterRoster.then(() => true, () => false))) return;
+            const guestChatMutationSeq = this.chatSyncController?.mutationSeq;
             try {
                 const details = await this.fetchPublicMeetingDetails(meeting.id);
                 if (loadSeq !== this.meetingDetailsLoadSeq || this.state.selectedMeetingId !== meeting.id) return;
                 if (includeParticipants) {
                     this.state.participants = Array.isArray(details?.participants) ? details.participants : [];
                 }
-                this.state.chat = Array.isArray(details?.chat) ? details.chat : [];
+                this.applyLoadedChat(details?.chat, meeting.id, guestChatMutationSeq);
                 this.state.resources = Array.isArray(details?.resources) ? details.resources : [];
                 this.state.agents = Array.isArray(details?.agents) ? details.agents : [];
             } catch (error) {
@@ -450,6 +475,7 @@ export const dashboardDataMethods = {
                 return this.fetchMeetingSnapshot(meeting.id, { includeParticipants });
             })
             : this.fetchMeetingSnapshot(meeting.id, { includeParticipants });
+        const chatMutationSeq = this.chatSyncController?.mutationSeq;
         const [detailsOutcome, chatOutcome, resourceOutcome] = await Promise.allSettled([
             detailsRequest,
             runTool('webmeet_chat_list', { meetingId: meeting.id }),
@@ -493,9 +519,10 @@ export const dashboardDataMethods = {
         if (includeParticipants) {
             this.state.participants = Array.isArray(detailsPayload?.participants) ? detailsPayload.participants : [];
         }
-        this.state.chat = Array.isArray(chatPayload.messages) ? chatPayload.messages : [];
+        this.applyLoadedChat(chatPayload.messages, meeting.id, chatMutationSeq);
         this.state.resources = Array.isArray(resourcePayload.resources) ? resourcePayload.resources : [];
         this.state.agents = Array.isArray(agentPayload.agents) ? agentPayload.agents : [];
+        this.syncChatPolling?.();
     },
 
     applyMeetingRename(meetingId, title, updatedAt = '') {

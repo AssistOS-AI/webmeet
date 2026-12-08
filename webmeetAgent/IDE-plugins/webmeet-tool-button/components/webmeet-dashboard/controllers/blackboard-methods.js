@@ -238,6 +238,7 @@ export const blackboardMethods = {
                 const index = this.state.chat.findIndex((entry) => entry?.id === message?.id);
                 if (index >= 0) this.state.chat[index] = message;
                 else this.state.chat.push(message);
+                this.chatSyncController?.noteLocalMutation();
                 this.renderFeedLists();
             },
             publishRealtimePayload: (payload) => this.publishRealtimePayload(payload),

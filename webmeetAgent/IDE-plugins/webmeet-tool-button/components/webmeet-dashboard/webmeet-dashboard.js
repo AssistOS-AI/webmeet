@@ -8,7 +8,9 @@ import { participantViewMethods } from './controllers/participant-view-methods.j
 import { roomSessionMethods } from './controllers/room-session-methods.js';
 import { meetingActionMethods } from './controllers/meeting-action-methods.js';
 import { blackboardMethods } from './controllers/blackboard-methods.js';
-import { dashboardRenderMethods } from './controllers/dashboard-render-methods.js';
+import { dashboardRenderMethods, getChatFeedNode } from './controllers/dashboard-render-methods.js';
+import { handleComposerActionKey } from './controllers/chat-composer-keys.js';
+import { disposeChatFeed } from './controllers/chat-feed-extras.js';
 import { dashboardChromeMethods } from './controllers/dashboard-chrome-methods.js';
 import { dashboardDataMethods } from './controllers/dashboard-data-methods.js';
 import { dashboardRealtimeMethods } from './controllers/dashboard-realtime-methods.js';
@@ -45,6 +47,12 @@ import {
 } from './services/dashboard-utils.js';
 
 let avatarSettingsFormRegistrationPromise = null;
+
+function localChatIdOf(target) {
+    if (typeof target === 'string') return target;
+    const data = target?.dataset || {};
+    return String(data.localId || data.chatLocalId || data.id || '');
+}
 
 async function ensureParticipantCardRegistered() {
     const componentName = 'webmeet-participant-card';
@@ -450,6 +458,8 @@ export class WebmeetDashboard {
             getSelectedMeeting: () => this.selectedMeeting,
             getSession: () => this.state.session,
             renderFeedLists: () => this.renderFeedLists(),
+            upsertChatMessage: (message) => this.upsertChatMessage(message),
+            getFeedNode: (id) => getChatFeedNode(this.chatList, id),
             publishRealtimePayload: (payload) => this.publishRealtimePayload(payload),
             refreshBlackboard: (result, options) => this.refreshChatBlackboard(result, options),
             executeBlackboardClientAction: async (action = {}) => {
@@ -473,8 +483,14 @@ export class WebmeetDashboard {
             loadMeetingDetails: () => this.loadMeetingDetails(),
             getRoom: () => this.room,
             getActiveBoardId: () => this.blackboardAdapter?.boardId || '',
+            notifyTyping: () => this.notifyChatTyping?.(),
         });
-
+        // Per-room drafts follow every change of the selected room, wherever it is made.
+        this.chatComponent.observeRoomSelection(this.state);
+        this.chatComponent.attachRootFileDrop({
+            root: this.element,
+            getOverlay: () => this.element.querySelector('#webmeetChatDropOverlay')
+        });
     }
 
     async beforeRender() {
@@ -487,6 +503,7 @@ export class WebmeetDashboard {
         writeWebMeetResume({ open: true });
         globalThis.__onExpandedModalClose = () => this.handleExpandedModalUserClose();
         this.cacheElements();
+        this.startChatSync();
         this.registerChatSidebarResizer();
         this.ensureHelpTooltipPositioning();
         this.registerMediaSettingsInputHandlers();
@@ -591,6 +608,11 @@ export class WebmeetDashboard {
                 'openParticipantAudioSettings',
                 'focusParticipantCard',
                 'sendChat',
+                'cancelChatReply',
+                'toggleChatEmojiPicker',
+                'removeChatUpload',
+                'retryChatSend',
+                'discardFailedChat',
                 'attachRoboTeam',
                 'attachObserver',
                 'attachAssistant',
@@ -605,6 +627,28 @@ export class WebmeetDashboard {
                 this.hostContext.registerAction(action, this[action].bind(this));
             });
         }
+    }
+
+    cancelChatReply() {
+        this.chatComponent?.messages?.clearReply({ focus: true });
+    }
+
+    toggleChatEmojiPicker() {
+        this.chatComponent?.toggleEmojiPicker();
+    }
+
+    // The tray's remove button carries the staged file's id in `data-upload-id`.
+    removeChatUpload(target) {
+        this.chatComponent?.removeUpload(target?.dataset?.uploadId);
+    }
+
+    // Retry and Discard of a failed send take the local entry id, or the element that carries it.
+    retryChatSend(target) {
+        return this.chatComponent?.retryChatSend(localChatIdOf(target));
+    }
+
+    discardFailedChat(target) {
+        return this.chatComponent?.discardFailedChat(localChatIdOf(target));
     }
 
     onChatInputKeydown(event) {
@@ -622,6 +666,7 @@ export class WebmeetDashboard {
             this.chatAddFileOption?.focus?.();
             return;
         }
+        if (handleComposerActionKey(event, this.chatComponent?.messages, this.chatComponent?.composer)) return;
         if (!event.target?.matches?.('#webmeetChatInput')) return;
         if (event.key !== 'Enter' || event.isComposing) return;
         if (event.shiftKey || event.altKey || event.ctrlKey) return;
@@ -684,12 +729,16 @@ export class WebmeetDashboard {
         this.chatList = this.element.querySelector('#webmeetChatList');
         this.chatComposer = this.element.querySelector('#webmeetChatComposer');
         this.chatInput = this.element.querySelector('#webmeetChatInput');
+        this.chatReplyBar = this.element.querySelector('#webmeetChatReplyBar');
+        this.chatReplyName = this.element.querySelector('#webmeetChatReplyName');
+        this.chatReplyText = this.element.querySelector('#webmeetChatReplyText');
+        this.chatUploadTray = this.element.querySelector('#webmeetChatUploadTray');
+        this.chatEmojiButton = this.element.querySelector('#webmeetChatEmojiButton');
         this.chatActionButton = this.element.querySelector('#webmeetChatActionButton');
         this.chatAttachmentButton = this.element.querySelector('#webmeetChatAttachmentButton');
         this.chatFileInput = this.element.querySelector('#webmeetChatFileInput');
         this.chatAddMenu = this.element.querySelector('#webmeetChatAddMenu');
         this.chatAddFileOption = this.element.querySelector('#webmeetChatAddFileOption');
-        this.chatDropOverlay = this.element.querySelector('#webmeetChatDropOverlay');
         this.chatSpeechStatus = this.element.querySelector('#webmeetChatSpeechStatus');
         this.chatViewMode = this.element.querySelector('#webmeetChatViewMode');
         this.roomConnectionState = this.element.querySelector('#webmeetRoomConnectionState');
@@ -743,10 +792,15 @@ export class WebmeetDashboard {
         this.chatComponent?.setElements({
             chatComposer: this.chatComposer,
             chatInput: this.chatInput,
+            chatReplyBar: this.chatReplyBar,
+            chatReplyName: this.chatReplyName,
+            chatReplyText: this.chatReplyText,
+            popoverHost: this.element,
+            chatUploadTray: this.chatUploadTray,
+            chatEmojiButton: this.chatEmojiButton,
             chatActionButton: this.chatActionButton,
             chatAttachmentButton: this.chatAttachmentButton,
             chatFileInput: this.chatFileInput,
-            chatDropOverlay: this.chatDropOverlay,
             chatSpeechStatus: this.chatSpeechStatus
         });
 
@@ -758,6 +812,8 @@ export class WebmeetDashboard {
     }
 
     afterUnload() {
+        disposeChatFeed(this);
+        this.stopChatSync();
         this.webMeetRoom.dispose();
         this.clearRoomConnectionTimers();
         this.meetingListLoadSeq = (this.meetingListLoadSeq || 0) + 1;

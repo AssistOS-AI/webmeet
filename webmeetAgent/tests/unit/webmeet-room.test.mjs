@@ -581,6 +581,40 @@ test('WebMeetRoom rejects LiveKit chat events forged for another author', () => 
     );
 });
 
+test('WebMeetRoom accepts a sender-less chat.message.changed broadcast as one reload hint', () => {
+    const room = new WebMeetRoom(createRoomOptions());
+    const seen = [];
+    room.addEventListener('room:chat-changed', (event) => seen.push(event.detail));
+    const encoded = buildWebMeetEvent('room_00000000-0000-4000-8000-000000000001', WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED, {
+        meetingId: 'room_00000000-0000-4000-8000-000000000001',
+        chatMessageId: 'chat-1',
+        change: 'react'
+    });
+
+    room.handleIncomingEvent('livekit', encoded, {});
+
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].source, 'livekit');
+    assert.equal(seen[0].payload.change, 'react');
+});
+
+test('WebMeetRoom rejects chat.message.changed sent by a participant', () => {
+    const room = new WebMeetRoom(createRoomOptions());
+    const seen = [];
+    room.addEventListener('room:chat-changed', (event) => seen.push(event.detail));
+    const encoded = buildWebMeetEvent('room_00000000-0000-4000-8000-000000000001', WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED, {
+        meetingId: 'room_00000000-0000-4000-8000-000000000001',
+        chatMessageId: 'chat-1',
+        change: 'edit'
+    });
+
+    assert.throws(
+        () => room.handleIncomingEvent('livekit', encoded, { participantId: 'participant-b' }),
+        /chat change hint from a participant/
+    );
+    assert.equal(seen.length, 0);
+});
+
 test('WebMeetRoom rejects blackboard command status forged for another participant', () => {
     const room = new WebMeetRoom(createRoomOptions());
     const encoded = buildWebMeetEvent('room_00000000-0000-4000-8000-000000000001', WEBMEET_EVENT_TYPES.BLACKBOARD_COMMAND_STATUS, {
@@ -636,4 +670,28 @@ test('WebMeetRoom accepts server-authored Meeting Notes activity without a parti
     });
 
     assert.doesNotThrow(() => room.handleIncomingEvent('livekit', encoded, {}));
+});
+
+test('sendChat forwards an optional replyToId for authenticated and guest rooms and omits it otherwise', async () => {
+    const calls = [];
+    const runTool = async (name, args) => { calls.push({ name, args }); return {}; };
+    const authenticated = new WebMeetRoom(createRoomOptions({ runTool }));
+    await authenticated.sendChat('', 'hi', { replyToId: 'chat-1' });
+    await authenticated.sendChat('', 'plain');
+    const guest = new WebMeetRoom(createRoomOptions({ runTool, isGuestSession: () => true }));
+    await guest.sendChat('', 'hi', { replyToId: 'chat-2' });
+    assert.equal(calls[0].name, 'webmeet_chat_send');
+    assert.equal(calls[0].args.replyToId, 'chat-1');
+    assert.equal('replyToId' in calls[1].args, false);
+    assert.equal(calls[2].name, 'webmeet_chat_send_guest');
+    assert.equal(calls[2].args.replyToId, 'chat-2');
+});
+
+test('WebMeetRoom rejects a chat.typing event forged for another sender', () => {
+    const room = new WebMeetRoom(createRoomOptions());
+    const encoded = buildWebMeetEvent('room_00000000-0000-4000-8000-000000000001', WEBMEET_EVENT_TYPES.CHAT_TYPING, {
+        meetingId: 'room_00000000-0000-4000-8000-000000000001',
+        participantId: 'participant-b'
+    });
+    assert.throws(() => room.handleIncomingEvent('livekit', encoded, { participantId: 'participant-a' }), /mismatched sender/);
 });

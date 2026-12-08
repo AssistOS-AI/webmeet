@@ -9,6 +9,7 @@ const SERVER_BROADCAST_EVENT_TYPES = new Set([
     WEBMEET_EVENT_TYPES.BLACKBOARD_UPDATED,
     WEBMEET_EVENT_TYPES.MEETING_NOTES_SETTINGS_CHANGED,
     WEBMEET_EVENT_TYPES.MEETING_NOTES_ACTIVITY,
+    WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED,
 ]);
 
 function assertFunction(value, name) {
@@ -260,9 +261,14 @@ export class WebMeetRoom extends EventTarget {
             }
             throw new Error('Rejected LiveKit event without sender participant.');
         }
+        if (parsed.type === WEBMEET_EVENT_TYPES.CHAT_MESSAGE_CHANGED) {
+            // Only the server may send this hint; a participant copy would be a forged reload trigger.
+            throw new Error('Rejected LiveKit chat change hint from a participant.');
+        }
         if (
             parsed.type === WEBMEET_EVENT_TYPES.PARTICIPANT_AVATAR_PROJECTED
             || parsed.type === WEBMEET_EVENT_TYPES.PARTICIPANT_AVATAR_REQUEST
+            || parsed.type === WEBMEET_EVENT_TYPES.CHAT_TYPING
         ) {
             const payloadParticipantId = String(parsed?.payload?.participantId || '').trim();
             if (!payloadParticipantId || payloadParticipantId !== senderParticipantId) {
@@ -739,13 +745,14 @@ export class WebMeetRoom extends EventTarget {
         });
     }
 
-    async sendChat(meetingId = '', message = '') {
+    async sendChat(meetingId = '', message = '', { replyToId = '' } = {}) {
         const state = this.getState();
         const targetMeetingId = String(meetingId || state.meetingId || '').trim();
         return this.getApi().sendChat({
             meetingId: requireString(targetMeetingId, 'meetingId'),
             participantId: requireString(state.participantId, 'participantId'),
-            message: requireString(message, 'message')
+            message: requireString(message, 'message'),
+            replyToId
         });
     }
 

@@ -1,3 +1,5 @@
+import { formatChatTimestamp, toChatDate } from './chat/chat-time-format.js';
+
 export const WEBMEET_ROOMS_CATEGORY_ID = 'rooms';
 export const WEBMEET_ROOMS_CATEGORY_NAME = 'Rooms';
 
@@ -11,11 +13,8 @@ export function escapeHtml(value) {
 
 export function formatDate(value) {
     if (!value) return '';
-    try {
-        return new Date(value).toLocaleString();
-    } catch {
-        return String(value);
-    }
+    const date = toChatDate(value);
+    return date ? formatChatTimestamp(date) : '';
 }
 
 export function buildStableParticipantId(seed) {

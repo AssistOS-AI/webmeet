@@ -24,6 +24,7 @@ import {
     getRoomBlackboardForCommand,
     getMeeting,
     getPublicGuestMeeting,
+    messageServiceDeps,
     finalizeMeetingNotesSession,
     heartbeatMeetingPresence,
     heartbeatMeetingNotesSession,
@@ -41,7 +42,6 @@ import {
     commitRoomMedia,
     listMeetingAgents,
     listMeetingChat,
-    listMeetingEvents,
     listMeetings,
     listWorkspaceEventsForViewer,
     removeMeetingParticipant,
@@ -58,7 +58,18 @@ import {
 } from '../lib/webmeetStore.mjs';
 import { withVerifiedGuestParticipantOwner } from '../lib/services/roomParticipants.mjs';
 import {
-    getAuthDisplayName,
+    deleteGuestRoomChat,
+    deleteRoomChat,
+    editGuestRoomChat,
+    editRoomChat,
+    listGuestRoomChat,
+    pinRoomChat,
+    reactGuestRoomChat,
+    reactRoomChat
+} from '../lib/services/roomMessageActions.mjs';
+import { deriveAuthChatAuthor } from '../lib/services/roomChatProjector.mjs';
+import { listRoomEventsForViewer } from '../lib/services/roomEvents.mjs';
+import {
     hasWebmeetRoomScope,
     isVerifiedAdminAuthInfo,
     isVerifiedListingEntitled
@@ -90,6 +101,10 @@ const GUEST_TOOL_ALLOWLIST = new Set([
     'webmeet_room_join_guest',
     'webmeet_room_guest_get',
     'webmeet_chat_send_guest',
+    'webmeet_chat_list_guest',
+    'webmeet_chat_edit_guest',
+    'webmeet_chat_delete_guest',
+    'webmeet_chat_react_guest',
     'webmeet_room_leave',
     'webmeet_presence_heartbeat',
     'webmeet_participant_avatar_update'
@@ -179,21 +194,9 @@ function authInfoFromEnvelope(envelope) {
         : null;
 }
 
-export function deriveAuthChatAuthor(authInfo = null) {
-    if (!authInfo || typeof authInfo !== 'object') {
-        return null;
-    }
-    const user = authInfo.user && typeof authInfo.user === 'object' ? authInfo.user : authInfo;
-    const agent = authInfo.agent && typeof authInfo.agent === 'object' ? authInfo.agent : null;
-    const authorId = String(user.id || agent?.principalId || authInfo.principalId || user.username || user.email || '').trim();
-    if (!authorId) {
-        return null;
-    }
-    return {
-        authorId,
-        authorName: getAuthDisplayName(authInfo) || 'Participant'
-    };
-}
+// The author derivation lives with the chat projector so lib code and the
+// tool share one definition; the tool keeps exporting it for its callers.
+export { deriveAuthChatAuthor };
 
 function assertUserChatAuthor(args, authInfo = null) {
     const authAuthor = deriveAuthChatAuthor(authInfo);
@@ -379,12 +382,9 @@ export async function dispatch(toolName, args, context, authInfo) {
         {
             const targetId = getRequiredString(args, 'roomId');
             if (targetId.startsWith('room_')) {
-                await getMeeting(context, targetId, authInfo, { includeParticipants: false });
-                return {
-                    events: await listMeetingEvents(context, targetId, {
-                        afterId: String(args?.afterId || '').trim()
-                    })
-                };
+                return await listRoomEventsForViewer(context, targetId, {
+                    afterId: String(args?.afterId || '').trim()
+                }, authInfo);
             }
             // The workspace feed carries room ids and titles, so it uses the
             // same verified listing entitlement as webmeet_room_list.
@@ -552,6 +552,7 @@ export async function dispatch(toolName, args, context, authInfo) {
                 authorName: author.authorName,
                 message: getRequiredString(args, 'message'),
                 metadata: Array.isArray(args?.resourceIds) ? { resourceIds: args.resourceIds } : null,
+                replyToId: String(args?.replyToId || '').trim(),
                 authInfo
             });
             return { ...appended, researchTask: null };
@@ -564,10 +565,89 @@ export async function dispatch(toolName, args, context, authInfo) {
                 await appendGuestMeetingChat(context, {
                     meetingId: roomId,
                     participantId,
-                    message: getRequiredString(args, 'message')
+                    message: getRequiredString(args, 'message'),
+                    replyToId: String(args?.replyToId || '').trim()
                 })
             ));
             return { ...appended, researchTask: null };
+        }
+    case 'webmeet_chat_edit':
+        return await editRoomChat(context, {
+            meetingId: getRequiredString(args, 'roomId'),
+            messageId: getRequiredString(args, 'messageId'),
+            message: getRequiredString(args, 'message'),
+            authInfo
+        }, messageServiceDeps);
+    case 'webmeet_chat_delete':
+        return await deleteRoomChat(context, {
+            meetingId: getRequiredString(args, 'roomId'),
+            messageId: getRequiredString(args, 'messageId'),
+            authInfo
+        }, messageServiceDeps);
+    case 'webmeet_chat_react':
+        return await reactRoomChat(context, {
+            meetingId: getRequiredString(args, 'roomId'),
+            messageId: getRequiredString(args, 'messageId'),
+            emoji: getRequiredString(args, 'emoji'),
+            action: getRequiredString(args, 'action'),
+            authInfo
+        }, messageServiceDeps);
+    case 'webmeet_chat_pin':
+        if (typeof args?.pinned !== 'boolean') throw new Error('Missing required argument "pinned".');
+        if (!isVerifiedAdminAuthInfo(authInfo)) {
+            throw new Error('Access denied: only an administrator can pin messages.');
+        }
+        return await pinRoomChat(context, {
+            meetingId: getRequiredString(args, 'roomId'),
+            messageId: getRequiredString(args, 'messageId'),
+            pinned: args.pinned,
+            authInfo
+        }, messageServiceDeps);
+    case 'webmeet_chat_list_guest':
+        {
+            const roomId = getRequiredString(args, 'roomId');
+            return await withVerifiedGuestParticipantOwner(context, authInfo, roomId, async () => (
+                await listGuestRoomChat(context, {
+                    meetingId: roomId,
+                    participantId: getRequiredString(args, 'participantId')
+                })
+            ));
+        }
+    case 'webmeet_chat_edit_guest':
+        {
+            const roomId = getRequiredString(args, 'roomId');
+            return await withVerifiedGuestParticipantOwner(context, authInfo, roomId, async () => (
+                await editGuestRoomChat(context, {
+                    meetingId: roomId,
+                    participantId: getRequiredString(args, 'participantId'),
+                    messageId: getRequiredString(args, 'messageId'),
+                    message: getRequiredString(args, 'message')
+                }, messageServiceDeps)
+            ));
+        }
+    case 'webmeet_chat_delete_guest':
+        {
+            const roomId = getRequiredString(args, 'roomId');
+            return await withVerifiedGuestParticipantOwner(context, authInfo, roomId, async () => (
+                await deleteGuestRoomChat(context, {
+                    meetingId: roomId,
+                    participantId: getRequiredString(args, 'participantId'),
+                    messageId: getRequiredString(args, 'messageId')
+                }, messageServiceDeps)
+            ));
+        }
+    case 'webmeet_chat_react_guest':
+        {
+            const roomId = getRequiredString(args, 'roomId');
+            return await withVerifiedGuestParticipantOwner(context, authInfo, roomId, async () => (
+                await reactGuestRoomChat(context, {
+                    meetingId: roomId,
+                    participantId: getRequiredString(args, 'participantId'),
+                    messageId: getRequiredString(args, 'messageId'),
+                    emoji: getRequiredString(args, 'emoji'),
+                    action: getRequiredString(args, 'action')
+                }, messageServiceDeps)
+            ));
         }
     case 'webmeet_attachment_publish':
         return await publishRoomAttachment(context, {
@@ -576,6 +656,7 @@ export async function dispatch(toolName, args, context, authInfo) {
             participantId: getRequiredString(args, 'participantId'),
             blobRef: getRequiredObject(args, 'blobRef'),
             position: args?.position || null,
+            caption: args?.caption,
             authInfo
         });
     case 'webmeet_media_commit':

@@ -168,7 +168,7 @@ test("authenticated event list tools are exposed through MCP config and dispatch
     );
     assert.match(toolSource, /case 'webmeet_room_events_list'/);
     assert.match(toolSource, /targetId\.startsWith\('room_'\)/);
-    assert.match(toolSource, /listMeetingEvents\(context, targetId/);
+    assert.match(toolSource, /listRoomEventsForViewer\(context, targetId/);
     assert.match(toolSource, /listWorkspaceEventsForViewer\(context, targetId/);
 });
 

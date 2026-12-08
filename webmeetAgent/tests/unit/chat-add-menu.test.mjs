@@ -23,7 +23,8 @@ test('chat add control declares reusable menu structure and WebSkel actions in H
     assert.match(html, /id="webmeetChatAddMenu"[\s\S]*role="menu"[\s\S]*hidden/);
     assert.match(html, /data-local-action="selectChatAddFile"[\s\S]*<span>Add file<\/span>/);
     assert.match(html, /webmeet-chat-add-control[\s\S]*webmeet-chat-input-shell[\s\S]*webmeet-compose-actions/);
-    assert.match(html, /id="webmeetChatComposer"[\s\S]*id="webmeetChatDropOverlay"[\s\S]*Drop files to upload/);
+    assert.match(html, /class="webmeet-dashboard">[\s\S]*id="webmeetChatDropOverlay" class="webmeet-file-drop-overlay"[\s\S]*Drop files to share[\s\S]*class="webmeet-dashboard-layout"/);
+    assert.doesNotMatch(html, /id="webmeetChatComposer"[\s\S]*id="webmeetChatDropOverlay"/);
     assert.match(html, /data-template="chat-file-attachment"[\s\S]*data-local-action="downloadChatAttachment"/);
     assert.doesNotMatch(chatSource, /button\.addEventListener\(['"]click['"]/);
     assert.doesNotMatch(chatSource, /createElement\(['"]div['"]\)[\s\S]*webmeet-chat-input-shell/);
