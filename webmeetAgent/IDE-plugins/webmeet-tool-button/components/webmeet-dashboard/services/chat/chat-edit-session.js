@@ -2,6 +2,20 @@
 // is hidden and an editor is inserted beside it, so a refresh never replaces the node being
 // edited and Cancel needs no rebuild.
 
+// The edit box cannot be resized by hand, so it grows with its text up to this height, then scrolls.
+export const EDIT_INPUT_MAX_HEIGHT = 160;
+
+export function fitEditInput(textarea) {
+    if (!textarea?.style) return;
+    textarea.style.height = 'auto';
+    const needed = Number(textarea.scrollHeight);
+    if (!Number.isFinite(needed) || needed <= 0) {
+        textarea.style.height = '';
+        return;
+    }
+    textarea.style.height = `${Math.min(needed + 2, EDIT_INPUT_MAX_HEIGHT)}px`;
+}
+
 export const EDIT_MAX_LENGTH = 4000;
 
 export class ChatEditSession {
@@ -58,10 +72,12 @@ export class ChatEditSession {
         editor.append(buttons);
         const session = { id: messageId, original: String(text ?? ''), editor, textarea, textContainer, busy: false, controls: [cancel, save] };
         textarea.addEventListener?.('keydown', (event) => this.handleKeydown(event, session));
+        textarea.addEventListener?.('input', () => fitEditInput(textarea));
         cancel.addEventListener?.('click', () => this.cancel());
         save.addEventListener?.('click', () => { void this.save(); });
         textContainer.hidden = true;
         textContainer.parentNode.insertBefore(editor, textContainer.nextSibling || null);
+        fitEditInput(textarea);
         this.active = session;
         textarea.focus?.();
         textarea.setSelectionRange?.(textarea.value.length, textarea.value.length);

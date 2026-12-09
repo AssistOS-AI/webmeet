@@ -6,6 +6,7 @@
 import { canDeleteEntry, canEditEntry, canReactToEntry, canReplyToEntry } from '../services/chat/chat-message-rules.js';
 import { canPinEntry, isLocalEntry } from '../services/chat/chat-pins.js';
 import { isLinkableMessageId } from '../services/chat/chat-message-link.js';
+import { setButtonIcon } from '../services/chat/chat-icons.js';
 
 export const COPIED_RESET_MS = 1500;
 
@@ -55,7 +56,7 @@ function legacyCopy(value, doc) {
 export const MESSAGE_ACTIONS = [
     {
         id: 'react',
-        label: '☺',
+        icon: 'react',
         ariaLabel: 'Add reaction',
         title: 'Add reaction',
         visible: (context) => Boolean(context.handlers) && canReactToEntry(context.entry, context.joined),
@@ -65,7 +66,7 @@ export const MESSAGE_ACTIONS = [
     },
     {
         id: 'reply',
-        label: '\u21A9',
+        icon: 'reply',
         ariaLabel: 'Reply to message',
         title: 'Reply',
         visible: (context) => Boolean(context.handlers) && canReplyToEntry(context.entry, context.joined),
@@ -75,18 +76,18 @@ export const MESSAGE_ACTIONS = [
     },
     {
         id: 'copy',
-        label: '\u29C9',
+        icon: 'copy',
         ariaLabel: 'Copy message text',
         title: 'Copy text',
         visible: () => true,
         async run(context, button) {
             const copied = await copyText(context.text);
-            flashButton(button, copied ? '\u2713' : '\u2715', copied ? 'Copied' : 'Copy failed');
+            flashButton(button, copied ? 'check' : 'close', copied ? 'Copied' : 'Copy failed');
         }
     },
     {
         id: 'edit',
-        label: '\u270E',
+        icon: 'edit',
         ariaLabel: 'Edit message',
         title: 'Edit',
         visible: (context) => Boolean(context.handlers) && canEditEntry(context.entry),
@@ -96,7 +97,7 @@ export const MESSAGE_ACTIONS = [
     },
     {
         id: 'delete',
-        label: '\u{1F5D1}',
+        icon: 'delete',
         ariaLabel: 'Delete message',
         title: 'Delete (Shift+click skips the confirmation)',
         visible: (context) => Boolean(context.handlers) && canDeleteEntry(context.entry),
@@ -106,7 +107,7 @@ export const MESSAGE_ACTIONS = [
     },
     {
         id: 'more',
-        label: '…',
+        icon: 'more',
         ariaLabel: 'More actions',
         title: 'More',
         visible: (context) => moreItems(context).length > 0,
@@ -208,33 +209,42 @@ function toggleMoreMenu(context, button) {
     menu.querySelector?.('.webmeet-chat-more-item')?.focus?.();
 }
 
-function flashButton(button, text, announcement = text) {
+// Flashes in progress, so a second click during a flash restores the button's real label, not the flash.
+const activeFlashes = new WeakMap();
+
+function flashButton(button, iconName, announcement) {
     if (!button) return;
-    const original = button.dataset?.label ?? button.textContent;
-    const originalTitle = button.title;
-    const originalAriaLabel = button.getAttribute?.('aria-label') ?? originalTitle;
-    button.textContent = text;
+    const previous = activeFlashes.get(button);
+    if (previous) clearTimeout(previous.timer);
+    const original = previous?.original || {
+        icon: button.dataset?.icon || '',
+        title: button.title,
+        ariaLabel: button.getAttribute?.('aria-label') ?? button.title
+    };
+    setButtonIcon(button, iconName);
     button.title = announcement;
     button.setAttribute?.('aria-label', announcement);
-    button.dataset && (button.dataset.state = 'done');
+    button.dataset && (button.dataset.state = iconName === 'check' ? 'done' : 'failed');
     const timer = setTimeout(() => {
-        button.textContent = original;
-        button.title = originalTitle;
-        button.setAttribute?.('aria-label', originalAriaLabel);
+        activeFlashes.delete(button);
+        setButtonIcon(button, original.icon);
+        button.title = original.title;
+        button.setAttribute?.('aria-label', original.ariaLabel);
         button.dataset && delete button.dataset.state;
     }, COPIED_RESET_MS);
     timer?.unref?.();
+    activeFlashes.set(button, { timer, original });
 }
 
 function createActionButton(action) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'webmeet-chat-action-button-item';
-    button.textContent = action.label;
+    setButtonIcon(button, action.icon);
     button.title = action.title || action.ariaLabel;
     button.setAttribute?.('aria-label', action.ariaLabel);
     button.setAttribute?.('data-chat-action', action.id);
-    if (button.dataset) button.dataset.label = action.label;
+    if (button.dataset) button.dataset.icon = action.icon;
     return button;
 }
 

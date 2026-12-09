@@ -7,6 +7,7 @@ import {
 import { appendChatText } from '../services/chat-message-text.js';
 import { computeChatLayout } from '../services/chat/chat-feed-layout.js';
 import { attachMessageActions } from './chat-message-actions.js';
+import { applyChatAvatar } from '../services/chat/chat-avatar.js';
 import { cloneDashboardTemplate, appendChatAttachments } from './chat-attachment-view.js';
 import { applyRecordExtras, decorateEntryExtras, entryActionContext, finishChatFeed, prepareChatFeed } from './chat-feed-extras.js';
 import { isLocalEntry } from '../services/chat/chat-pins.js';
@@ -93,6 +94,7 @@ export function renderChatFeed(owner, target, allEntries, {emptyMessage, knownTo
         chatEntry.classList.toggle('webmeet-chat-entry-event', isEvent);
         chatEntry.classList.toggle('webmeet-chat-entry-self', entry?.viewerIsOwner === true);
         item.querySelector('[data-role="chat-author"]').textContent = String(entry?.authorName || entry?.authorId || 'unknown');
+        applyChatAvatar(item.querySelector('[data-role="chat-avatar"]'), entry);
         const timeLabel = item.querySelector('[data-role="chat-time"]');
         timeLabel.textContent = layout[index].timestamp;
         if (layout[index].tooltip) timeLabel.title = layout[index].tooltip;

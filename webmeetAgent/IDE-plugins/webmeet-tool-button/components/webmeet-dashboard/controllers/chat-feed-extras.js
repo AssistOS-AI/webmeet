@@ -12,6 +12,7 @@ import { applyUnreadDivider, isNearBottom } from './chat-feed-dom.js';
 import { ChatHeaderTools } from './chat-header-tools.js';
 import { highlightMessage } from './chat-message-view.js';
 import { closeActiveLightbox } from '../services/chat/chat-lightbox.js';
+import { createChatIcon } from '../services/chat/chat-icons.js';
 
 const states = new WeakMap();
 
@@ -212,8 +213,10 @@ export function decorateEntryExtras({ item, chatEntry, entry, extras }) {
     if (isPinned(entry)) {
         const pin = document.createElement('span');
         pin.className = 'webmeet-chat-pin-icon';
-        pin.textContent = '\u{1F4CC}';
+        const pinIcon = createChatIcon('pin', { size: 13 });
+        if (pinIcon) pin.append(pinIcon);
         pin.title = 'Pinned message';
+        pin.setAttribute?.('role', 'img');
         pin.setAttribute?.('aria-label', 'Pinned message');
         // Outside the meta row: grouped messages hide that row but keep their pin.
         chatEntry.append(pin);

@@ -1,5 +1,6 @@
 import { pinnedEntries, renderPinnedList } from '../services/chat/chat-pins.js';
 import { renderSearchResults, searchMessages } from '../services/chat/chat-search.js';
+import { setButtonIcon } from '../services/chat/chat-icons.js';
 
 /**
  * Search and Pinned-messages buttons in the chat header, and the one panel they share. All of it is
@@ -23,8 +24,8 @@ export class ChatHeaderTools {
         const doc = this.doc;
         const tools = doc.createElement('div');
         tools.className = 'webmeet-chat-header-tools';
-        this.buttons.search = this.createButton('search', 'Search messages', '\u{1F50D}');
-        this.buttons.pins = this.createButton('pins', 'Pinned messages', '\u{1F4CC}');
+        this.buttons.search = this.createButton('search', 'Search messages', 'search');
+        this.buttons.pins = this.createButton('pins', 'Pinned messages', 'pin');
         this.pinCount = doc.createElement('span');
         this.pinCount.className = 'webmeet-chat-tool-count';
         this.pinCount.hidden = true;
@@ -71,11 +72,11 @@ export class ChatHeaderTools {
         this.input.addEventListener?.('input', () => this.refresh());
     }
 
-    createButton(id, label, glyph) {
+    createButton(id, label, icon) {
         const button = this.doc.createElement('button');
         button.type = 'button';
         button.className = 'webmeet-chat-tool-button';
-        button.textContent = glyph;
+        setButtonIcon(button, icon);
         button.title = label;
         button.setAttribute?.('aria-label', label);
         button.setAttribute?.('aria-pressed', 'false');

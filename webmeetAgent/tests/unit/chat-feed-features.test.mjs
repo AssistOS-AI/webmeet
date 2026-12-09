@@ -115,7 +115,10 @@ test('Pin calls webmeet_chat_pin and applies the returned message; Unpin sends p
         toolResult: (name, args) => ({ message: entry(args.messageId, 1, { pinnedAt: args.pinned ? at(30) : undefined }) })
     });
     render(f, [entry('1', 1), entry('2', 2, { pinnedAt: at(20) })]);
-    assert.equal(node(f, '2').querySelector('.webmeet-chat-pin-icon').textContent, '\u{1F4CC}');
+    const pinMark = node(f, '2').querySelector('.webmeet-chat-pin-icon');
+    assert.equal(pinMark.title, 'Pinned message');
+    assert.equal(pinMark.getAttribute('role'), 'img', 'the pin mark is named for screen readers');
+    assert.ok(pinMark.querySelector('.webmeet-chat-icon-pin'), 'the pin mark draws the pin icon, not an emoji');
     assert.equal(node(f, '1').querySelector('.webmeet-chat-pin-icon'), null);
     moreItems(f, '1');
     assert.equal(node(f, '1').querySelector('[data-chat-more="pin"]').textContent, 'Pin message');

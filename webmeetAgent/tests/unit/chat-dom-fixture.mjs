@@ -117,6 +117,10 @@ export function messageTemplateOwner(dom) {
         item.className = 'webmeet-feed-item';
         const entry = doc.createElement('div');
         entry.className = 'webmeet-chat-entry';
+        const avatar = doc.createElement('span');
+        avatar.className = 'webmeet-chat-avatar';
+        avatar.setAttribute('data-role', 'chat-avatar');
+        entry.append(avatar);
         const content = doc.createElement('div');
         content.className = 'webmeet-chat-message-content';
         const meta = doc.createElement('div');

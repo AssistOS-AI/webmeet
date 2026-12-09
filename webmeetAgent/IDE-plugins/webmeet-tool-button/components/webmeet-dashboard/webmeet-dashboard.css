@@ -839,16 +839,17 @@
 }
 
 #webmeetChatSidebar .webmeet-panel-header {
-    padding: 7px 14px;
+    min-height: 44px;
+    padding: 6px 10px 6px 16px;
     border-bottom: 1px solid var(--border-strong);
 }
 
 #webmeetChatSidebar .webmeet-panel-header span {
-    font-size: 0.78rem;
-    font-weight: 700;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    color: var(--text-soft);
+    font-size: 0.9rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
 }
 
 #webmeetChatList {
@@ -856,45 +857,59 @@
     min-height: 0;
     max-height: none;
     overflow-y: auto;
-    padding: 12px 10px;
+    padding: 6px 0 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
     margin-top: 0;
     background: transparent;
 }
 
 #webmeetChatSidebar .webmeet-compose {
-    margin-top: 0;
-    padding: 10px 12px 12px;
-    border-radius: 0;
-    border-top: 1px solid var(--border-strong);
-    border-right: none;
-    border-left: none;
-    border-bottom: none;
-    background: color-mix(in srgb, var(--menu-backgroud) 92%, var(--surface) 8%);
-    box-shadow: none;
+    margin: 4px 12px 12px;
+    padding: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent 94%);
     display: grid !important;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: end;
-    gap: 8px;
+    gap: 2px;
     position: relative;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+#webmeetChatSidebar .webmeet-compose:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 70%, var(--border-strong) 30%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent 84%);
+}
+
+#webmeetChatSidebar #webmeetChatInput {
+    resize: none;
+    box-shadow: none;
+    outline: none;
 }
 
 /* The composer grows up to eight lines (set inline by JS); its buttons stay on the last line. */
 #webmeetChatSidebar .webmeet-compose .webmeet-compose-actions {
     align-self: end;
-    gap: 6px;
+    gap: 2px;
 }
 
-#webmeetChatSidebar .webmeet-compose .webmeet-chat-emoji-button {
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-emoji-button,
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-image-button {
+    border-color: transparent;
     background: transparent;
     box-shadow: none;
     color: var(--text-soft);
 }
 
 #webmeetChatSidebar .webmeet-compose .webmeet-chat-emoji-button:hover,
-#webmeetChatSidebar .webmeet-compose .webmeet-chat-emoji-button:focus-visible {
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-emoji-button:focus-visible,
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-image-button:hover,
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-image-button:focus-visible,
+#webmeetChatSidebar .webmeet-compose .webmeet-chat-image-button[aria-expanded="true"] {
     color: var(--text);
     background: var(--option-hover);
 }
@@ -1148,24 +1163,25 @@
 }
 
 #webmeetChatSidebar .webmeet-compose .general-button {
-    height: 36px;
-    width: 36px;
-    min-width: 36px;
-    border-radius: 10px;
+    height: 32px;
+    width: 32px;
+    min-width: 32px;
+    margin: 4px 0;
+    border-radius: 8px;
     padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     position: relative;
     align-self: center;
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 24%, transparent 76%);
+    box-shadow: none;
     touch-action: none;
     user-select: none;
 }
 
 #webmeetChatSidebar .webmeet-compose .general-button svg {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     margin: unset;
 }
 
@@ -2515,53 +2531,77 @@ textarea.form-input {
 
 .webmeet-chat-entry {
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 4px;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: 12px;
+    align-items: start;
+    padding: 6px 16px 4px;
+    border-radius: 0;
     transition: background 0.12s ease;
-    background: var(--light-gray-border);
+    background: transparent;
 }
 
-.webmeet-chat-entry:hover {
-    background: color-mix(in srgb, var(--inactive-element) 58%, transparent 42%);
+.webmeet-chat-entry:hover,
+.webmeet-chat-entry:has(:focus-visible) {
+    background: color-mix(in srgb, var(--text) 4%, transparent 96%);
 }
 
-.webmeet-chat-entry.webmeet-chat-entry-self {
-    align-items: flex-start;
+.webmeet-chat-avatar {
+    grid-column: 1;
+    grid-row: 1;
+    width: 32px;
+    height: 32px;
+    margin-top: 1px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: hsl(var(--webmeet-chat-avatar-hue, 212) 52% 47%);
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 .webmeet-chat-message-content {
+    grid-column: 2;
+    grid-row: 1;
     min-width: 0;
     max-width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
     padding: 0;
     border-bottom: none;
 }
 
 .webmeet-chat-meta {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
     color: var(--text-soft);
-    font-size: 0.73rem;
-}
-
-.webmeet-chat-entry.webmeet-chat-entry-self .webmeet-chat-meta {
-    justify-content: flex-start;
+    font-size: 0.75rem;
+    line-height: 1.3;
 }
 
 .webmeet-chat-author {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.875rem;
     font-weight: 600;
-    color: color-mix(in srgb, var(--text) 88%, var(--accent) 12%);
+    color: var(--text);
 }
 
 .webmeet-chat-time {
-    opacity: 0.65;
+    flex: 0 0 auto;
+    color: var(--text-soft);
     font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .webmeet-chat-text {
@@ -2569,8 +2609,8 @@ textarea.form-input {
     user-select: text;
     max-width: 100%;
     padding: 0;
-    line-height: 1.4;
-    font-size: 0.85rem;
+    line-height: 1.45;
+    font-size: 0.875rem;
     color: var(--text);
     word-break: break-word;
     white-space: pre-wrap;
@@ -2654,10 +2694,6 @@ textarea.form-input {
     outline-offset: 1px;
 }
 
-.webmeet-chat-entry.webmeet-chat-entry-self .webmeet-chat-text {
-    color: color-mix(in srgb, var(--text) 88%, var(--accent) 12%);
-}
-
 #webmeetChatList .webmeet-chat-entry {
     position: relative;
 }
@@ -2666,7 +2702,7 @@ textarea.form-input {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 6px 0 10px;
+    margin: 14px 16px 4px;
     color: var(--text-soft);
     font-size: 0.7rem;
     font-weight: 600;
@@ -2681,12 +2717,42 @@ textarea.form-input {
     background: var(--border);
 }
 
+#webmeetChatList .webmeet-feed-item {
+    margin-top: 6px;
+}
+
 #webmeetChatList .webmeet-feed-item.webmeet-feed-item-grouped {
-    margin-top: -6px;
+    margin-top: 0;
+}
+
+.webmeet-chat-entry.webmeet-chat-entry-grouped {
+    padding-top: 2px;
+    padding-bottom: 2px;
 }
 
 .webmeet-chat-entry.webmeet-chat-entry-grouped .webmeet-chat-meta {
     display: none;
+}
+
+.webmeet-chat-entry.webmeet-chat-entry-grouped .webmeet-chat-avatar {
+    visibility: hidden;
+    height: 0;
+    margin: 0;
+}
+
+/* A reply preview sits above the author line; the avatar lines up with the author. */
+.webmeet-chat-entry:has(> .webmeet-chat-message-content > .webmeet-chat-reply:first-child) .webmeet-chat-avatar {
+    margin-top: 22px;
+}
+
+/* The message being edited shows its own Cancel and Save, not the hover bar. */
+.webmeet-chat-entry:has(.webmeet-chat-edit) .webmeet-chat-actions {
+    display: none;
+}
+
+/* Pinned messages keep their text clear of the pin mark. */
+.webmeet-chat-entry:has(> .webmeet-chat-pin-icon) {
+    padding-right: 36px;
 }
 
 .webmeet-chat-grouped-time {
@@ -2695,21 +2761,20 @@ textarea.form-input {
     user-select: none;
 }
 
-/* Follow-up lines keep the text column of the group's first message; the sidebar has no avatar gutter.
-   The hover time floats over the bottom right corner instead of reserving width on every line. */
+/* Follow-up lines keep the text column of the group's first message. Their hover time sits in the
+   avatar gutter, as in the group's first line, instead of reserving width on every line. */
 
 .webmeet-chat-entry.webmeet-chat-entry-grouped .webmeet-chat-grouped-time {
     position: absolute;
-    right: 8px;
-    bottom: 3px;
+    left: 12px;
+    top: 5px;
+    width: 40px;
     display: block;
-    text-align: right;
+    text-align: center;
     color: var(--text-soft);
-    font-size: 0.65rem;
+    font-size: 0.62rem;
+    font-variant-numeric: tabular-nums;
     line-height: 1.4;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--inactive-element) 58%, var(--light-gray-border) 42%);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.12s ease;
@@ -2717,21 +2782,22 @@ textarea.form-input {
 
 .webmeet-chat-entry.webmeet-chat-entry-grouped:hover .webmeet-chat-grouped-time,
 .webmeet-chat-entry.webmeet-chat-entry-grouped:focus-within .webmeet-chat-grouped-time {
-    opacity: 0.8;
+    opacity: 1;
 }
 
 .webmeet-chat-actions {
     position: absolute;
-    top: -16px;
-    right: 6px;
+    top: -14px;
+    right: 14px;
     z-index: 2;
     display: flex;
-    gap: 2px;
-    padding: 2px;
+    align-items: center;
+    gap: 1px;
+    padding: 3px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--surface);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.1);
     opacity: 0;
     pointer-events: none;
     -webkit-user-select: none;
@@ -2746,16 +2812,24 @@ textarea.form-input {
 }
 
 .webmeet-chat-action-button-item {
-    min-width: 28px;
-    padding: 2px 6px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: none;
-    border-radius: 4px;
+    border-radius: 6px;
     background: transparent;
     color: var(--text-soft);
-    font: inherit;
-    font-size: 0.9rem;
-    line-height: 1.3;
     cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+}
+
+.webmeet-chat-action-button-item svg {
+    display: block;
+    width: 16px;
+    height: 16px;
 }
 
 .webmeet-chat-action-button-item:hover,
@@ -2764,32 +2838,47 @@ textarea.form-input {
     color: var(--text);
 }
 
+.webmeet-chat-action-button-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.webmeet-chat-action-button-item[data-chat-action="delete"]:hover,
+.webmeet-chat-action-button-item[data-chat-action="delete"]:focus-visible {
+    background: color-mix(in srgb, var(--danger, #d64545) 12%, transparent 88%);
+    color: var(--danger, #d64545);
+}
+
 .webmeet-chat-action-button-item[data-state="done"] {
     color: var(--accent);
+}
+
+.webmeet-chat-action-button-item[data-state="failed"] {
+    color: var(--danger, #d64545);
 }
 
 .webmeet-chat-more-menu {
     position: absolute;
     top: calc(100% + 4px);
     right: 0;
-    min-width: 150px;
+    min-width: 170px;
     padding: 4px;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    background: var(--menu-backgroud);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06), 0 10px 28px rgba(0, 0, 0, 0.14);
 }
 
 .webmeet-chat-more-item {
     display: block;
     width: 100%;
-    padding: 6px 10px;
+    padding: 7px 10px;
     border: none;
-    border-radius: 5px;
+    border-radius: 6px;
     background: transparent;
     color: var(--text);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     text-align: left;
     cursor: pointer;
 }
@@ -2811,7 +2900,7 @@ textarea.form-input {
 .webmeet-chat-edited {
     margin-left: 4px;
     color: var(--text-soft);
-    font-size: 0.65rem;
+    font-size: 0.68rem;
     -webkit-user-select: none;
     user-select: none;
     cursor: default;
@@ -2828,9 +2917,10 @@ textarea.form-input {
     align-items: center;
     gap: 6px;
     max-width: 100%;
-    padding: 0 0 0 10px;
+    margin-bottom: 2px;
+    padding: 1px 0 1px 8px;
     border: none;
-    border-left: 2px solid var(--border-strong);
+    border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong) 55%);
     background: transparent;
     color: var(--text-soft);
     font: inherit;
@@ -2870,21 +2960,24 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    margin-top: 2px;
+    margin-top: 4px;
 }
 
 .webmeet-chat-reaction {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 1px 7px;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: var(--surface);
+    background: color-mix(in srgb, var(--text) 3%, var(--surface) 97%);
     color: var(--text-soft);
     font: inherit;
-    font-size: 0.75rem;
+    font-size: 0.78rem;
+    font-weight: 600;
     cursor: pointer;
+    transition: border-color 0.1s ease, background 0.1s ease;
 }
 
 .webmeet-chat-reaction:hover:not(:disabled),
@@ -2898,9 +2991,9 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
 }
 
 .webmeet-chat-reaction-active {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 18%, transparent 82%);
-    color: var(--text);
+    border-color: color-mix(in srgb, var(--accent) 70%, transparent 30%);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface) 88%);
+    color: var(--accent);
 }
 
 .webmeet-chat-reaction-count {
@@ -2913,15 +3006,25 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
     gap: 4px;
 }
 
-.webmeet-chat-edit-input {
+textarea.webmeet-chat-edit-input {
     width: 100%;
     min-height: 56px;
     max-height: 160px;
-    resize: vertical;
-    padding: 6px 8px;
-    border-radius: 6px;
+    resize: none;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    outline: none;
+}
+
+textarea.webmeet-chat-edit-input:focus {
+    border-color: color-mix(in srgb, var(--accent) 70%, var(--border-strong) 30%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent 84%);
 }
 
 .webmeet-chat-edit-hint {
@@ -2939,19 +3042,32 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
 .webmeet-chat-edit-save,
 .webmeet-chat-dialog-cancel,
 .webmeet-chat-dialog-confirm {
-    padding: 4px 12px;
+    padding: 5px 14px;
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
+    border-radius: 7px;
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 0.75rem;
+    font-size: 0.78rem;
+    font-weight: 600;
     cursor: pointer;
+}
+
+.webmeet-chat-edit-cancel:focus-visible,
+.webmeet-chat-edit-save:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.webmeet-chat-edit-cancel:hover:not(:disabled),
+.webmeet-chat-dialog-cancel:hover {
+    background: var(--option-hover);
 }
 
 .webmeet-chat-edit-save {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 22%, transparent 78%);
+    background: var(--accent);
+    color: #fff;
 }
 
 .webmeet-chat-edit-cancel:disabled,
@@ -3252,8 +3368,8 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
 }
 
 .webmeet-chat-entry.webmeet-chat-entry-event {
-    border-left: 3px solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, var(--light-gray-border) 92%);
+    box-shadow: inset 3px 0 0 var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent 94%);
 }
 
 .webmeet-chat-event-status {
@@ -4085,18 +4201,25 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
 
 .webmeet-chat-pin-icon {
     position: absolute;
-    top: 4px;
-    right: 8px;
-    font-size: 0.7rem;
+    top: 7px;
+    right: 16px;
+    display: inline-flex;
+    color: var(--accent);
     -webkit-user-select: none;
     user-select: none;
+}
+
+.webmeet-chat-pin-icon svg {
+    display: block;
+    width: 13px;
+    height: 13px;
 }
 
 .webmeet-chat-new-divider {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 6px 0 8px;
+    margin: 8px 16px 4px;
     color: var(--danger, #e5534b);
     font-size: 0.66rem;
     font-weight: 700;
@@ -4121,18 +4244,33 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
     margin-right: 6px;
 }
 
+#webmeetChatSidebar .webmeet-panel-header .webmeet-chat-header-tools + .webmeet-chat-view-mode {
+    margin-left: 0;
+}
+
 .webmeet-chat-tool-button {
     position: relative;
-    min-width: 26px;
-    height: 24px;
-    padding: 0 5px;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     border: none;
-    border-radius: 4px;
+    border-radius: 7px;
     background: transparent;
     color: var(--text-soft);
     font: inherit;
     font-size: 0.8rem;
     cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+}
+
+.webmeet-chat-tool-button svg {
+    display: block;
+    width: 17px;
+    height: 17px;
 }
 
 .webmeet-chat-tool-button:hover,
@@ -4143,10 +4281,16 @@ button.webmeet-chat-reply:focus-visible .webmeet-chat-reply-text {
 }
 
 #webmeetChatSidebar .webmeet-panel-header .webmeet-chat-header-tools .webmeet-chat-tool-count {
-    margin-left: 3px;
-    color: var(--text-soft);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
     font-size: 0.62rem;
     font-weight: 700;
+    line-height: 16px;
+    text-align: center;
     letter-spacing: 0;
     text-transform: none;
 }
